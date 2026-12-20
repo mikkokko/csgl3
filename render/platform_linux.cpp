@@ -1,13 +1,22 @@
 #include "stdafx.h"
 #include "platform.h"
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 
 #include <dlfcn.h>
+
+#if defined(__linux__)
 #include <link.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
+#include <CoreFoundation/CoreFoundation.h>
+#else
+#error
+#endif
 
 #if !defined(__i386__)
 #error
@@ -37,6 +46,7 @@ static void GetSymtab(const void *addressInModule, Symtab &symbols)
         platformError("Could not get engine load address");
     }
 
+#if defined(__linux__)
     int fd = open(info.dli_fname, O_RDONLY);
     if (fd < 0)
     {
@@ -86,6 +96,76 @@ static void GetSymtab(const void *addressInModule, Symtab &symbols)
     }
 
     munmap(fileBase, fileSize);
+#elif defined(__APPLE__)
+    const struct mach_header *header = (const struct mach_header *)info.dli_fbase;
+
+    const struct segment_command *textSeg = nullptr;
+    const struct segment_command *linkeditSeg = nullptr;
+    const struct symtab_command *symtabCmd = nullptr;
+
+    const uint8_t *cmdPtr = (const uint8_t *)(header + 1);
+    for (uint32_t i = 0; i < header->ncmds; i++)
+    {
+        const struct load_command *lc = (const struct load_command *)cmdPtr;
+        if (lc->cmd == LC_SEGMENT)
+        {
+            const struct segment_command *seg = (const struct segment_command *)lc;
+            if (strcmp(seg->segname, SEG_TEXT) == 0)
+            {
+                textSeg = seg;
+            }
+            else if (strcmp(seg->segname, SEG_LINKEDIT) == 0)
+            {
+                linkeditSeg = seg;
+            }
+        }
+        else if (lc->cmd == LC_SYMTAB)
+        {
+            symtabCmd = (const struct symtab_command *)lc;
+        }
+
+        cmdPtr += lc->cmdsize;
+    }
+
+    if (!textSeg || !linkeditSeg || !symtabCmd)
+    {
+        platformError("No symtab for %s", info.dli_fname);
+    }
+
+    uintptr_t slide = (uintptr_t)header - textSeg->vmaddr;
+    uintptr_t linkeditBase = slide + linkeditSeg->vmaddr - linkeditSeg->fileoff;
+
+    const struct nlist *symtab = (const struct nlist *)(linkeditBase + symtabCmd->symoff);
+    const char *strtab = (const char *)(linkeditBase + symtabCmd->stroff);
+
+    symbols.reserve(symtabCmd->nsyms);
+
+    for (uint32_t i = 0; i < symtabCmd->nsyms; i++)
+    {
+        const struct nlist &sym = symtab[i];
+
+        if ((sym.n_type & N_STAB) != 0 || (sym.n_type & N_TYPE) != N_SECT)
+        {
+            continue;
+        }
+
+        if (sym.n_un.n_strx <= 0 || (uint32_t)sym.n_un.n_strx >= symtabCmd->strsize)
+        {
+            continue;
+        }
+
+        const char *name = &strtab[sym.n_un.n_strx];
+        if (name[0] == '_')
+        {
+            name++;
+        }
+
+        void *address = (void *)(slide + sym.n_value);
+        symbols.emplace_back(name, address);
+    }
+#else
+#error
+#endif
 }
 
 static void *SymbolAddress(const Symtab &symbols, const char *name)
@@ -146,6 +226,7 @@ void platformInit(void *pfnGetViewInfo, void *, void *)
 
     fprintf(stderr, PRODUCT_NAME ": %s\n", buffer);
 
+#if defined(__linux__)
     // display a message box if we can
     // i don't want to link to sdl2 directly nor do i want it as a build dependency
     void *libSDL2 = dlopen("libSDL2-2.0.so.0", RTLD_LAZY | RTLD_NOLOAD);
@@ -161,6 +242,28 @@ void platformInit(void *pfnGetViewInfo, void *, void *)
 
         dlclose(libSDL2);
     }
+#elif defined(__APPLE__)
+    CFStringRef header = CFStringCreateWithCString(kCFAllocatorDefault, PRODUCT_NAME, kCFStringEncodingUTF8);
+    CFStringRef message = CFStringCreateWithCString(kCFAllocatorDefault, buffer, kCFStringEncodingUTF8);
+
+    CFOptionFlags result;
+    CFUserNotificationDisplayAlert(0,
+        kCFUserNotificationStopAlertLevel,
+        NULL,
+        NULL,
+        NULL,
+        header,
+        message,
+        NULL,
+        NULL,
+        NULL,
+        &result);
+
+    CFRelease(header);
+    CFRelease(message);
+#else
+#error
+#endif
 
     exit(1);
 }

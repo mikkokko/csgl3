@@ -117,46 +117,51 @@ float ApplyBrightnessLinear(float value)
 
 vec4 ComputeColor(vec3 position, vec3 normal)
 {
+    vec4 result;
+
     if (additive)
     {
         // color as-is for additive
-        return renderColor;
+        result = renderColor;
     }
-
-    if (fullbright)
+    else if (fullbright)
     {
         // no lighting, alpha as-is
-        return vec4(1.0, 1.0, 1.0, renderColor.a);
-    }
-
-    float diffuse;
-    if (flatshade)
-    {
-        diffuse = 0.8;
+        result = vec4(1.0, 1.0, 1.0, renderColor.a);
     }
     else
     {
-        // assumes that k_lambert >= 1.0
-        float NdotL = dot(normal, lightDir.xyz);
-        diffuse = (1.0 - NdotL) * (1.0 / k_lambert);
-        diffuse = min(diffuse, 1.0);
-    }
+        float diffuse;
+        if (flatshade)
+        {
+            diffuse = 0.8;
+        }
+        else
+        {
+            // assumes that k_lambert >= 1.0
+            float NdotL = dot(normal, lightDir.xyz);
+            diffuse = (1.0 - NdotL) * (1.0 / k_lambert);
+            diffuse = min(diffuse, 1.0);
+        }
 
-    diffuse = ambientLight + (shadeLight * diffuse);
+        diffuse = ambientLight + (shadeLight * diffuse);
 
 #if defined(HAS_ELIGHTS)
-    vec3 linear = renderColorLinear.rgb * ApplyBrightnessLinear(diffuse);
-    linear += AddElights(position, normal);
-    vec3 color = pow(min(linear, vec3(1.0)), vec3(1.0 / k_gamma));
+        vec3 linear = renderColorLinear.rgb * ApplyBrightnessLinear(diffuse);
+        linear += AddElights(position, normal);
+        vec3 color = pow(min(linear, vec3(1.0)), vec3(1.0 / k_gamma));
 #else
-    vec3 color = renderColor.rgb * ApplyBrightness(diffuse);
+        vec3 color = renderColor.rgb * ApplyBrightness(diffuse);
 #endif
 
 #if defined(OVERBRIGHT)
-    color *= (255.0 / 192.0);
+        color *= (255.0 / 192.0);
 #endif
 
-    return vec4(color, renderColor.a);
+        result = vec4(color, renderColor.a);
+    }
+
+    return result;
 }
 
 void main()

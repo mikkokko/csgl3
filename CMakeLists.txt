@@ -90,6 +90,10 @@ target_include_directories(render PRIVATE external/stb external/glad/include ext
 
 target_link_libraries(render PRIVATE meshoptimizer)
 
+if (APPLE)
+    target_link_libraries(render PRIVATE "-framework CoreFoundation")
+endif()
+
 # shader junk
 set(SHADER_DIR ${CMAKE_CURRENT_LIST_DIR}/shaders)
 file(GLOB SHADER_SOURCES ${SHADER_DIR}/*.vert ${SHADER_DIR}/*.frag)
