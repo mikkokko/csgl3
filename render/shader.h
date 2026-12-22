@@ -4,8 +4,7 @@
 namespace Render
 {
 
-struct VertexAttrib;
-
+// FIXME: get rid of this? probably not
 enum class UniformBlock
 {
     Frame,
@@ -45,130 +44,64 @@ struct UboMember
 struct UboLayout
 {
     const char *blockName;
-    unsigned int size;
     const UboMember *members;
-    int memberCount;
+    unsigned short memberCount;
+    unsigned short binding;
 };
+
+constexpr int MaxShaderPrograms = 64;
+
+using ShaderHandle = uint8_t;
+static_assert(MaxShaderPrograms <= 256, "bruh");
 
 // for mapping UBO locations to plain uniforms, only
 // used when ARB_uniform_buffer_object is not available
 struct FlatBlock
 {
     const UboLayout *layout; // null if not present
-    const GLint *locations; // -1 if not present
+    int locationOffset; // index into g_flatUniformLocations
     unsigned sequence; // draw time dirtiness checks
 };
 
-struct UniformLocation
-{
-    GLint location;
-    int shadowIndex; // index into uniformValues
-};
-
-struct ShaderUniform
-{
-    // these are only for samplers at this point
-    ShaderUniform(const char *_name, int _samplerSlot)
-    {
-        samplerSlot = _samplerSlot;
-        name = _name;
-    }
-
-    int samplerSlot;
-    const char *name;
-};
-
-struct ShaderOption
-{
-    const char *name;
-    int maxValue;
-};
-
-// for consistency i gues...
-#define SHADER_OPTION(name, maxValue) { #name, maxValue }
-#define SHADER_OPTION_TERM() { nullptr, 0 }
-
-struct BaseShader final
-{
-    GLuint program;
-
-    // only used when ARB_uniform_buffer_object is not available
-    FlatBlock *flatBlocks;
-};
+extern GLuint g_shaderPrograms[MaxShaderPrograms];
+extern FlatBlock g_shaderFlatBlocks[MaxShaderPrograms][MaxUniformBlocks];
+extern const GLint *g_flatUniformLocations;
 
 void shaderInit();
 void shaderUpdate(bool forceRecompile = false);
 void shaderUpdateGamma(float brightness, float gamma, float lightgamma, bool overbright);
 
-void shaderRegister(
-    byte *shaderStructs,
-    int shaderStructSize,
-    int shaderCount,
-    const char *name,
-    Span<const VertexAttrib> attributes,
-    Span<const ShaderUniform> uniforms,
-    Span<const ShaderOption> options);
+ShaderHandle shaderRegister(const char *name, Span<const char *const> defines = {});
 
-template<typename T, int ShaderCount>
-void shaderRegister(
-    T (&shaderStructs)[ShaderCount],
-    const char *name,
-    Span<const VertexAttrib> attributes,
-    Span<const ShaderUniform> uniforms,
-    Span<const ShaderOption> options)
+template<typename T, int N>
+ShaderHandle shaderRegister(const char *name, const char *const (&defines)[N])
 {
-    static_assert(std::is_base_of<BaseShader, T>::value, "bruh");
-    shaderRegister(reinterpret_cast<byte *>(shaderStructs), sizeof(T), ShaderCount, name, attributes, uniforms, options);
+    static_assert(sizeof(T) == sizeof(unsigned) * N, "Option structure size mismatch");
+    static_assert(N < 8, "Too many shader defines");
+    return shaderRegister(name, Span<const char *const>(defines));
 }
 
 template<typename T>
-void shaderRegister(
-    T &shaderStruct,
-    const char *name,
-    Span<const VertexAttrib> attributes,
-    Span<const ShaderUniform> uniforms)
+ShaderHandle shaderSelect(ShaderHandle shader, const T &options)
 {
-    static_assert(std::is_base_of<BaseShader, T>::value, "bruh");
-    shaderRegister(reinterpret_cast<byte *>(&shaderStruct), sizeof(T), 1, name, attributes, uniforms, {});
-}
+    static_assert(sizeof(T) % sizeof(unsigned) == 0, "Option structure size mismatch");
 
-template<size_t N>
-constexpr int shaderVariantCount(const ShaderOption (&options)[N])
-{
-    int count = 1;
+    constexpr int count = static_cast<int>(sizeof(T) / sizeof(unsigned));
+    static_assert(count < 8, "Too many shader options");
 
-    for (const ShaderOption &option : options)
+    GL3_ASSERT(shader);
+
+    const unsigned *values = reinterpret_cast<const unsigned *>(&options);
+    int variant = 0;
+
+    for (int i = 0; i < count; i++)
     {
-        count *= (option.maxValue + 1);
+        GL3_ASSERT(values[i] <= 1);
+        variant |= static_cast<int>(values[i]) << i;
     }
 
-    if (count > 99)
-    {
-        // wtf
-        return -1;
-    }
-
-    return count;
-}
-
-template<typename S, int ShaderCount, typename T, int OptionCount>
-S &shaderSelect(S (&shaders)[ShaderCount], const ShaderOption (&optionInfo)[OptionCount], const T &options)
-{
-    static_assert((sizeof(options) / sizeof(int)) == OptionCount, "Option structure size mismatch");
-    const int *values = reinterpret_cast<const int *>(&options);
-
-    int index = 0;
-    int accum = 1;
-
-    for (int i = 0; i < OptionCount; i++)
-    {
-        GL3_ASSERT(values[i] <= optionInfo[i].maxValue);
-        index += (accum * values[i]);
-        accum *= (optionInfo[i].maxValue + 1);
-    }
-
-    GL3_ASSERT(index < ShaderCount);
-    return shaders[index];
+    GL3_ASSERT(shader + variant < MaxShaderPrograms);
+    return static_cast<ShaderHandle>(shader + variant);
 }
 
 }

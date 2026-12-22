@@ -47,7 +47,7 @@ struct ShadowState
     GLuint texture2Ds[MaxTextureUnits]{};
     GLuint textureCubeMaps[MaxTextureUnits]{};
 
-    BaseShader *shader{};
+    ShaderHandle shader{};
 
     UniformSlot uniformSlots[MaxUniformBlocks]{};
 };
@@ -73,7 +73,7 @@ void commandCullFace(GLboolean enable);
 void commandPolygonOffset(GLfloat factor, GLfloat units);
 
 // shader programs
-void commandUseProgram(BaseShader *shader);
+void commandUseProgram(ShaderHandle shader);
 
 // buffer bindings, vertex attributes and vertex buffer set together for convenience (latched state)
 void commandBindVertexBuffer(GLuint buffer, const VertexFormat &format, int baseVertex);

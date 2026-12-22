@@ -1,7 +1,7 @@
 #include "common.glsl"
 #include "brush_common.glsl"
 
-uniform samplerCube u_texture;
+layout(binding = 0) uniform samplerCube u_texture;
 
 in vec3 f_texCoord;
 

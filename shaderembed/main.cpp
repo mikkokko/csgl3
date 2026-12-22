@@ -1,18 +1,22 @@
 // shader combiner: reads all shader sources, expands their includes and writes
-// them as c arrays to stdout (which gets redirected to shader_sources.inl by cmake)
+// them as raw string literals + reflection tables to stdout (redirected to shader_sources.inl by cmake)
 #include <cstring>
 #include "ubo_flatten.h"
-#include <iomanip>
 #include <vector>
 
 #ifdef _MSC_VER
 #pragma warning(push, 0)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
 #endif
 #define STB_INCLUDE_IMPLEMENTATION
-#define STB_INCLUDE_LINE_GLSL
+#define STB_INCLUDE_LINE_NONE
 #include "stb_include.h"
 #ifdef _MSC_VER
 #pragma warning(pop)
+#elif defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
 #endif
 
 static std::string file_dir(const char *path)
@@ -77,24 +81,17 @@ static std::string pretty_name_120(const char *path)
     return result.substr(0, pos) + "_120_" + result.substr(pos + 1);
 }
 
-static void write_byte_array(std::ostream &out, const std::string &symbol, const std::string &source)
+static void write_shader_source(std::ostream &out, const std::string &symbol, const std::string &source)
 {
-    out << "static const unsigned char s_" << symbol << "[] =\n{\n";
-
-    size_t length = source.size();
-    for (size_t j = 0; j < length; j++)
+    std::string delim = "GLSL";
+    for (int n = 0; source.find(")" + delim + "\"") != std::string::npos; n++)
     {
-        if (j && (j < length - 1) && (j % 16) == 0)
-        {
-            out << "\n";
-        }
-
-        out << "0x" << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << (source[j] & 0xff) << ",";
+        delim = "GLSL" + std::to_string(n);
     }
 
-    out << std::dec << std::nouppercase << std::setfill(' ');
-
-    out << "\n};\n";
+    out << "\nstatic const char s_" << symbol << "[] = R\"" << delim << "(\n"
+        << source
+        << ")" << delim << "\";\n";
 }
 
 struct shader_data
@@ -104,7 +101,7 @@ struct shader_data
     std::string symbol120; // lightmapped_120_frag
     std::string source; // glsl 1.40 source
     std::string source120; // glsl 1.20 source
-    int uboCount;
+    shader_reflection reflection;
 };
 
 static bool ends_with(const std::string &s, const char *suffix)
@@ -129,20 +126,20 @@ int main(int argc, char **argv)
             return 1;
         }
 
+        std::string raw = data;
+        free(data);
+
         shader_data shader;
         shader.file_name = file_name(path);
         shader.symbol = pretty_name(path);
         shader.symbol120 = pretty_name_120(path);
-        shader.source = data;
 
-        free(data);
+        bool is_vertex = ends_with(shader.file_name, ".vert");
 
-        if (!process_reflection(path, shader.symbol, shader.source, shader.source120, shader.uboCount))
+        if (!process_shader(path, is_vertex, shader.symbol, raw, shader.source, shader.source120, shader.reflection))
         {
             return 1;
         }
-
-        shader.source120 = lower_to_120(ends_with(shader.file_name, ".vert"), shader.source120);
 
         shaders.push_back(std::move(shader));
     }
@@ -151,32 +148,46 @@ int main(int argc, char **argv)
 
     write_reflection(std::cout);
 
-    std::cout << "\n";
     for (const shader_data &shader : shaders)
     {
-        write_byte_array(std::cout, shader.symbol, shader.source);
-        write_byte_array(std::cout, shader.symbol120, shader.source120);
+        write_shader_source(std::cout, shader.symbol, shader.source);
+        write_shader_source(std::cout, shader.symbol120, shader.source120);
     }
 
     std::cout << "\nstatic const ShaderData s_shaderData[] =\n{\n";
     for (const shader_data &shader : shaders)
     {
-        std::cout << "{\"" << shader.file_name << "\",s_" << shader.symbol << ",sizeof(s_" << shader.symbol << ")},\n";
-    }
-    std::cout << "};\n";
+        std::cout << "{\"" << shader.file_name << "\","
+                  << "s_" << shader.symbol << ",sizeof(s_" << shader.symbol << ")-1,"
+                  << "s_" << shader.symbol120 << ",sizeof(s_" << shader.symbol120 << ")-1,";
 
-    std::cout << "\nstatic const ShaderData120 s_shaderData_120[] =\n{\n";
-    for (const shader_data &shader : shaders)
-    {
-        std::cout << "{\"" << shader.file_name << "\",s_" << shader.symbol120 << ",sizeof(s_" << shader.symbol120 << "),";
-        if (shader.uboCount)
+        if (shader.reflection.attrib_count)
         {
-            std::cout << "s_shaderUbos_" << shader.symbol << "," << shader.uboCount;
+            std::cout << "s_shaderAttribs_" << shader.symbol << "," << shader.reflection.attrib_count << ",";
+        }
+        else
+        {
+            std::cout << "nullptr,0,";
+        }
+
+        if (shader.reflection.sampler_count)
+        {
+            std::cout << "s_shaderSamplers_" << shader.symbol << "," << shader.reflection.sampler_count << ",";
+        }
+        else
+        {
+            std::cout << "nullptr,0,";
+        }
+
+        if (shader.reflection.ubo_count)
+        {
+            std::cout << "s_shaderUbos_" << shader.symbol << "," << shader.reflection.ubo_count;
         }
         else
         {
             std::cout << "nullptr,0";
         }
+
         std::cout << "},\n";
     }
     std::cout << "};\n";

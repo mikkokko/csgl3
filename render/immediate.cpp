@@ -15,28 +15,24 @@ struct ImmediateVertex
 };
 
 static const VertexAttrib s_vertexAttribs[] = {
-    { &ImmediateVertex::position, "a_position" },
-    { &ImmediateVertex::texCoord, "a_texCoord" },
-    { &ImmediateVertex::color, "a_color", true },
+    { &ImmediateVertex::position },
+    { &ImmediateVertex::texCoord },
+    { &ImmediateVertex::color, true },
 };
 
 static const VertexFormat s_vertexFormat{ sizeof(ImmediateVertex), s_vertexAttribs };
 
-static const ShaderUniform s_uniforms[] = {
-    { "u_texture", 0 }
+static constexpr const char *s_shaderDefines[] = {
+    "ALPHA_TEST"
 };
 
-static constexpr ShaderOption s_shaderOptions[] = {
-    { "ALPHA_TEST", 1 }
-};
-
-// must match s_shaderOptions
+// must match s_shaderDefines
 struct SpriteShaderOptions
 {
     unsigned alphaTest;
 };
 
-static BaseShader s_shaders[shaderVariantCount(s_shaderOptions)];
+static ShaderHandle s_shader;
 
 struct Primitive
 {
@@ -214,7 +210,7 @@ void immediateInit()
 {
     s_stageVertices = memoryStaticAlloc<ImmediateVertex>(MaxStageVertices);
     s_stagePrimitives = memoryStaticAlloc<Primitive>(MaxStagePrimitives);
-    shaderRegister(s_shaders, "sprite", s_vertexAttribs, s_uniforms, s_shaderOptions);
+    s_shader = shaderRegister<SpriteShaderOptions>("sprite", s_shaderDefines);
 }
 
 void immediateDrawStart(bool alphaTest)
@@ -223,9 +219,8 @@ void immediateDrawStart(bool alphaTest)
     s_active = true;
 
     SpriteShaderOptions options{};
-    options.alphaTest = alphaTest ? 1 : 0;
-    BaseShader &shader = shaderSelect(s_shaders, s_shaderOptions, options);
-    commandUseProgram(&shader);
+    options.alphaTest = alphaTest;
+    commandUseProgram(shaderSelect(s_shader, options));
 }
 
 void immediateDrawEnd()

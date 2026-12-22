@@ -38,8 +38,8 @@ public:
     T *end() const { return m_data + m_size; }
 
 private:
-    T *m_data;
-    int m_size;
+    T *m_data{};
+    int m_size{};
 };
 
 #ifndef NDEBUG

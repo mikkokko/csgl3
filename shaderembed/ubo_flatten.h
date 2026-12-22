@@ -1,13 +1,26 @@
-// code for flattening ubos to plain uniforms and converting the shader to glsl 1.20,
-// and emitting reflection structures used at runtime for mapping ubo data to uniform locations
+// cook our glsl 4.20-ish into glsl 1.40 (and 1.20) and generate reflection data
 #ifndef UBO_FLATTEN_H
 #define UBO_FLATTEN_H
 
 #include <iostream>
 #include <string>
 
-bool process_reflection(const char *path, const std::string &pretty, const std::string &raw, std::string &flattened, int &uboCount);
-void write_reflection(std::ostream &out);
-std::string lower_to_120(bool is_vertex, const std::string &src);
+struct shader_reflection
+{
+    int attrib_count = 0;
+    int sampler_count = 0;
+    int ubo_count = 0;
+};
 
-#endif // UBO_FLATTEN_H
+bool process_shader(
+    const char *path,
+    bool is_vertex,
+    const std::string &pretty,
+    const std::string &raw,
+    std::string &source140,
+    std::string &source120,
+    shader_reflection &reflection);
+
+void write_reflection(std::ostream &out);
+
+#endif

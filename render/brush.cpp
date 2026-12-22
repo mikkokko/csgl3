@@ -29,33 +29,27 @@ struct BrushTextureConstants
 };
 
 static const VertexAttrib s_vertexAttribs[] = {
-    { &gl3_brushvert_t::position, "a_position" },
-    { &gl3_brushvert_t::texCoord, "a_texCoord" },
-    { &gl3_brushvert_t::lightmapTexCoord, "a_lightmapTexCoord", true },
-    { &gl3_brushvert_t::styles, "a_styles" }
+    { &gl3_brushvert_t::position },
+    { &gl3_brushvert_t::texCoord },
+    { &gl3_brushvert_t::lightmapTexCoord, true },
+    { &gl3_brushvert_t::styles }
 };
 
 const VertexFormat g_brushVertexFormat{ sizeof(gl3_brushvert_t), s_vertexAttribs };
 
-static const ShaderUniform s_uniforms[] = {
-    { "u_texture", 0 },
-    { "u_lightmap", 1 },
-    { "u_detail", 2 }
+static constexpr const char *s_shaderDefines[] = {
+    "ALPHA_TEST",
+    "MULTI_STYLE",
+    "HAS_DLIGHTS",
+    "DETAIL"
 };
 
-static constexpr ShaderOption s_shaderOptions[] = {
-    { "ALPHA_TEST", 1 },
-    { "MULTI_STYLE", 1 },
-    { "HAS_DLIGHTS", 1 },
-    { "DETAIL", 1 }
+static constexpr const char *s_shaderDefinesUnlit[] = {
+    "DETAIL"
 };
 
-static constexpr ShaderOption s_shaderOptionsUnlit[] = {
-    { "DETAIL", 1 }
-};
-
-// must match s_shaderOptions
-struct ShaderOptions
+// must match s_shaderDefines
+struct BrushShaderOptions
 {
     unsigned alphaTest;
     unsigned multiStyle;
@@ -63,17 +57,17 @@ struct ShaderOptions
     unsigned detail;
 };
 
-// must match s_shaderOptionsUnlit
-struct ShaderOptionsUnlit
+// must match s_shaderDefinesUnlit
+struct UnlitShaderOptions
 {
     unsigned detail;
 };
 
 // lightmapped shaders
-static BaseShader s_shaders[shaderVariantCount(s_shaderOptions)];
+static ShaderHandle s_shader;
 
 // not lightmapped, color modulated by renderColor
-static BaseShader s_shadersUnlit[shaderVariantCount(s_shaderOptionsUnlit)];
+static ShaderHandle s_shaderUnlit;
 
 gl3_worldmodel_t g_worldmodel_static;
 
@@ -91,8 +85,8 @@ static bool s_hasSkySurfaces = false;
 
 void brushInit()
 {
-    shaderRegister(s_shaders, "lightmapped", s_vertexAttribs, s_uniforms, s_shaderOptions);
-    shaderRegister(s_shadersUnlit, "unlit", s_vertexAttribs, s_uniforms, s_shaderOptionsUnlit);
+    s_shader = shaderRegister<BrushShaderOptions>("lightmapped", s_shaderDefines);
+    s_shaderUnlit = shaderRegister<UnlitShaderOptions>("unlit", s_shaderDefinesUnlit);
 }
 
 static void BuildLightmapAndVertexBuffer(model_t *model)
@@ -336,7 +330,7 @@ static void SetTextureConstants(const Vector2 &detailScale, float scroll)
     commandSetUniformData(UniformBlock::Texture, &constants, sizeof(constants));
 }
 
-static void DrawSurfaces(cl_entity_t *entity, BaseShader *shader, GLuint textureOverride)
+static void DrawSurfaces(cl_entity_t *entity, GLuint textureOverride)
 {
     if (textureOverride)
     {
@@ -483,30 +477,30 @@ static void DrawSkySurfaces()
 // draws all surfaces, decals, water and sky associated with this model
 static void DrawAllSurfaces(cl_entity_t *entity, bool lightmapped, bool alphaTest, GLuint textureOverride)
 {
-    BaseShader *shader;
+    ShaderHandle shader;
 
     bool multiStyle = s_multiStyle;
     s_multiStyle = 0;
 
     if (lightmapped)
     {
-        ShaderOptions options{};
+        BrushShaderOptions options{};
         options.alphaTest = alphaTest;
         options.multiStyle = multiStyle;
         options.hasDlights = (g_state.dlightCount > 0);
         options.detail = detailIsActive();
-        shader = &shaderSelect(s_shaders, s_shaderOptions, options);
+        shader = shaderSelect(s_shader, options);
     }
     else
     {
-        ShaderOptionsUnlit options{};
+        UnlitShaderOptions options{};
         options.detail = detailIsActive();
-        shader = &shaderSelect(s_shadersUnlit, s_shaderOptionsUnlit, options);
+        shader = shaderSelect(s_shaderUnlit, options);
     }
 
     commandUseProgram(shader);
 
-    DrawSurfaces(entity, shader, textureOverride);
+    DrawSurfaces(entity, textureOverride);
 
     // decal indices are stuffed into the same index buffer
     GL3_ASSERT(s_indexCount == s_indexLastDraw);

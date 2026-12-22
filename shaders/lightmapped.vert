@@ -2,10 +2,10 @@
 #include "brush_common.glsl"
 
 // note: lightmap width is stored in a_position.w (temp test)
-in vec4 a_position;
-in vec2 a_texCoord;
-in vec2 a_lightmapTexCoord;
-in vec4 a_styles;
+layout(location = 0) in vec4 a_position;
+layout(location = 1) in vec2 a_texCoord;
+layout(location = 2) in vec2 a_lightmapTexCoord;
+layout(location = 3) in vec4 a_styles;
 
 out vec3 fragPosition;
 out vec4 texCoord;

@@ -43,35 +43,29 @@ struct StudioTextureConstants
 };
 
 static const VertexAttrib s_vertexAttribs[] = {
-    { &StudioVertex::position, "a_position" },
-    { &StudioVertex::texCoord, "a_texCoord" },
-    { &StudioVertex::bone, "a_bone" },
-    { &StudioVertex::normal, "a_normal", true },
-    { &StudioVertex::smoothNormal, "a_smoothNormal", true }
+    { &StudioVertex::position },
+    { &StudioVertex::texCoord },
+    { &StudioVertex::bone },
+    { &StudioVertex::normal, true },
+    { &StudioVertex::smoothNormal, true }
 };
 
 const VertexFormat g_studioVertexFormat{ sizeof(StudioVertex), s_vertexAttribs };
 
-static const ShaderUniform s_uniforms[] = {
-    { "u_texture", 0 }
+static constexpr const char *s_shaderDefines[] = {
+    "ALPHA_TEST",
+    "HAS_ELIGHTS"
 };
 
-static constexpr ShaderOption s_shaderOptions[] = {
-    { "ALPHA_TEST", 1 },
-    { "HAS_ELIGHTS", 1 }
-};
-
-// must match s_shaderOptions
+// must match s_shaderDefines
 struct StudioShaderOptions
 {
     unsigned alphaTest;
     unsigned hasElights;
 };
 
-static BaseShader s_shaders[shaderVariantCount(s_shaderOptions)];
-
-// just use the same shader struct...
-static BaseShader s_shaderGlowShell;
+static ShaderHandle s_shader;
+static ShaderHandle s_shaderGlowShell;
 
 // cringe global state for shader selection
 static bool s_viewmodel;
@@ -81,8 +75,8 @@ static cvar_t *cl_righthand;
 
 void studioRenderInit()
 {
-    shaderRegister(s_shaders, "studio", s_vertexAttribs, s_uniforms, s_shaderOptions);
-    shaderRegister(s_shaderGlowShell, "studio_glowshell", s_vertexAttribs, s_uniforms);
+    s_shader = shaderRegister<StudioShaderOptions>("studio", s_shaderDefines);
+    s_shaderGlowShell = shaderRegister("studio_glowshell");
 
     r_glowshellfreq = g_engfuncs.pfnGetCvarPointer("r_glowshellfreq");
     cl_righthand = g_engfuncs.pfnGetCvarPointer("cl_righthand");
@@ -362,19 +356,19 @@ void studioRestoreRenderer(StudioContext &context)
 // selects and uses the correct shader program, sets uniforms on the default block
 static void StudioUseProgram(StudioContext &context, mstudiotexture_t *texture, int textureFlags)
 {
-    BaseShader *shader;
+    ShaderHandle shader;
 
     bool glowShell = (context.entity->curstate.renderfx == kRenderFxGlowShell);
     if (glowShell)
     {
-        shader = &s_shaderGlowShell;
+        shader = s_shaderGlowShell;
     }
     else
     {
         StudioShaderOptions options{};
         options.alphaTest = (textureFlags & STUDIO_NF_MASKED) ? 1 : 0;
         options.hasElights = (context.elightCount > 0) ? 1 : 0;
-        shader = &shaderSelect(s_shaders, s_shaderOptions, options);
+        shader = shaderSelect(s_shader, options);
     }
 
     commandUseProgram(shader);

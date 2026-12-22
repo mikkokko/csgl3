@@ -153,7 +153,7 @@ static void Appendf(std::string &dest, const char *fmt, ...)
     va_end(ap);
 
     GL3_ASSERT(result > 0 && result < (int)sizeof(temp));
-    dest.append(temp);
+    dest.append(temp, result);
 }
 
 static bool HasTerms(const float c[3])

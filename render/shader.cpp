@@ -3,6 +3,9 @@
 #include "lightgamma.h"
 
 // enable this if you want to reload shaders at runtime
+// note that shaders won't go through the crippled processor, so UBOs,
+// GL_ARB_explicit_attrib_location, and GL_ARB_shading_language_420pack
+// are required if this is enabled
 //#define SHADER_RELOAD
 
 #ifdef SHADER_RELOAD
@@ -21,18 +24,27 @@ namespace Render
 {
 
 #ifndef SHADER_RELOAD
+struct ShaderBinding
+{
+    const char *name;
+    uint8_t slot;
+};
+
 struct ShaderData
 {
     const char *name;
-    const void *data;
-    int size;
-};
 
-struct ShaderData120
-{
-    const char *name;
-    const void *data;
-    int size;
+    const void *data140;
+    int size140;
+
+    const void *data120;
+    int size120;
+
+    const ShaderBinding *attribs;
+    int attribCount;
+
+    const ShaderBinding *samplers;
+    int samplerCount;
 
     const UboLayout *const *ubos;
     int uboCount;
@@ -41,19 +53,17 @@ struct ShaderData120
 #include SHADER_SOURCES_FILE
 #endif
 
+GLuint g_shaderPrograms[MaxShaderPrograms];
+FlatBlock g_shaderFlatBlocks[MaxShaderPrograms][MaxUniformBlocks];
+const GLint *g_flatUniformLocations;
+
 constexpr int MaxRegisteredShaders = 16;
 
 struct ShaderInfo
 {
     const char *name;
-
-    byte *instanceData;
-    int instanceDataSize;
-    int variantCount;
-
-    Span<const VertexAttrib> attributes;
-    Span<const ShaderUniform> uniforms;
-    Span<const ShaderOption> options;
+    ShaderHandle baseHandle;
+    Span<const char *const> defines;
 };
 
 struct CachedShader
@@ -77,6 +87,14 @@ struct ShaderManagerState
 
     int registeredCount{};
     ShaderInfo registeredShaders[MaxRegisteredShaders]{};
+
+    // slot 0 reserved for unbinding
+    int programCount{ 1 };
+
+#ifndef SHADER_RELOAD
+    // FIXME: bruh
+    std::vector<GLint> flatLocations;
+#endif
 };
 
 static ShaderManagerState s_state;
@@ -94,9 +112,9 @@ static const char *GetShaderTypeString(GLenum type)
     }
 }
 
+#ifdef SHADER_RELOAD
 static void LoadRawSource(const char *name, std::string &outSource)
 {
-#ifdef SHADER_RELOAD
     char error[256];
     char *data = stb_include_file((char *)name, nullptr, SHADER_PATH, error);
     if (!data)
@@ -107,32 +125,6 @@ static void LoadRawSource(const char *name, std::string &outSource)
 
     outSource.assign(data);
     free(data);
-#else
-    if (GLAD_GL_ARB_uniform_buffer_object)
-    {
-        for (const ShaderData &entry : s_shaderData)
-        {
-            if (!strcmp(entry.name, name))
-            {
-                outSource.assign(reinterpret_cast<const char *>(entry.data), entry.size);
-                return;
-            }
-        }
-    }
-    else
-    {
-        for (const ShaderData120 &entry : s_shaderData_120)
-        {
-            if (!strcmp(entry.name, name))
-            {
-                outSource.assign(reinterpret_cast<const char *>(entry.data), entry.size);
-                return;
-            }
-        }
-    }
-
-    platformError("No such shader embedded: %s", name);
-#endif
 }
 
 static void LoadShaderPairSource(const char *shaderName, std::string &outVert, std::string &outFrag)
@@ -140,17 +132,26 @@ static void LoadShaderPairSource(const char *shaderName, std::string &outVert, s
     char vertName[256];
     char fragName[256];
 
-#ifdef SHADER_RELOAD
     snprintf(vertName, sizeof(vertName), SHADER_PATH "/%s.vert", shaderName);
     snprintf(fragName, sizeof(fragName), SHADER_PATH "/%s.frag", shaderName);
-#else
-    snprintf(vertName, sizeof(vertName), "%s.vert", shaderName);
-    snprintf(fragName, sizeof(fragName), "%s.frag", shaderName);
-#endif
 
     LoadRawSource(vertName, outVert);
     LoadRawSource(fragName, outFrag);
 }
+#else
+static const ShaderData &FindShaderData(const char *name)
+{
+    for (const ShaderData &entry : s_shaderData)
+    {
+        if (!strcmp(entry.name, name))
+        {
+            return entry;
+        }
+    }
+
+    platformError("No such shader embedded: %s", name);
+}
+#endif
 
 static GLuint CompileShader(const char *shaderName, const std::string &sourceString, GLenum type)
 {
@@ -239,11 +240,17 @@ static void AddMacro(std::string &buffer, const std::string &baseSource, const c
     buffer.append("\n");
 }
 
-static std::string GenerateVariantSource(const std::string &baseSource, Span<const ShaderOption> options, int variantIndex)
+static std::string GenerateVariantSource(const std::string &baseSource, Span<const char *const> defines, int variantIndex)
 {
     std::string source;
     source.reserve(baseSource.size() + 256);
 
+#ifdef SHADER_RELOAD
+    // loading our glsl 4.20-oid shaders directly
+    source.append("#version 140\n");
+    source.append("#extension GL_ARB_explicit_attrib_location : require\n");
+    source.append("#extension GL_ARB_shading_language_420pack : require\n");
+#else
     // if ubos are not available, we need to use the glsl 1.20
     // shaders that have them converted to plain uniforms
     if (!GLAD_GL_ARB_uniform_buffer_object)
@@ -254,6 +261,7 @@ static std::string GenerateVariantSource(const std::string &baseSource, Span<con
     {
         source.append("#version 140\n");
     }
+#endif
 
     AddMacro(source, baseSource, "V_BRIGHTNESS", s_state.brightness);
     AddMacro(source, baseSource, "V_GAMMA", s_state.gamma);
@@ -264,68 +272,89 @@ static std::string GenerateVariantSource(const std::string &baseSource, Span<con
     // kludge for brush.frag
     AddMacro(source, baseSource, "V_LIGHTGAMMA_2X", powf(2.0f, 1.0f / s_state.lightgamma));
 
-    int combination = variantIndex;
-    for (const ShaderOption &opt : options)
+    for (int i = 0; i < defines.size(); i++)
     {
-        int range = opt.maxValue + 1;
-        int val = (combination % range);
-        combination /= range;
-
-        AddMacro(source, baseSource, opt.name, val);
+        if (variantIndex & (1 << i))
+        {
+            AddMacro(source, baseSource, defines[i], 1);
+        }
     }
 
     source.append(baseSource);
     return source;
 }
 
-static void SetupUniforms(const char *shaderName, GLuint program, byte *instancePtr, Span<const ShaderUniform> uniforms)
+#ifndef SHADER_RELOAD
+static void SetupSamplers(GLuint program, const ShaderData &vertData, const ShaderData &fragData)
 {
+    if (!vertData.samplerCount && !fragData.samplerCount)
+    {
+        return;
+    }
+
     glUseProgram(program);
 
-    for (const ShaderUniform &uniform : uniforms)
+    for (const ShaderData *data : { &vertData, &fragData })
     {
-        GLint location = glGetUniformLocation(program, uniform.name);
-        if (location != -1)
+        for (int i = 0; i < data->samplerCount; i++)
         {
-            glUniform1i(location, uniform.samplerSlot);
+            const ShaderBinding &sampler = data->samplers[i];
+            GLint location = glGetUniformLocation(program, sampler.name);
+            if (location != -1)
+            {
+                glUniform1i(location, sampler.slot);
+            }
         }
     }
 
     glUseProgram(0);
 }
-
-static const char *const s_blockNames[] = {
-    "FrameConstants",
-    "FogConstants",
-    "BoneConstants",
-    "ModelConstants",
-    "TextureConstants"
-};
-
-static_assert(std::size(s_blockNames) == MaxUniformBlocks, "bruh");
-
-static void BindUniformBlocks(GLuint program)
+static void BindUniformBlocks(GLuint program, const ShaderData &vertData, const ShaderData &fragData)
 {
-    for (int binding = 0; binding < MaxUniformBlocks; binding++)
+    const UboLayout *seen[MaxUniformBlocks]{};
+
+    for (const ShaderData *data : { &vertData, &fragData })
     {
-        GLuint index = glGetUniformBlockIndex(program, s_blockNames[binding]);
-        if (index != GL_INVALID_INDEX)
+        for (int i = 0; i < data->uboCount; i++)
         {
-            glUniformBlockBinding(program, index, binding);
+            const UboLayout *layout = data->ubos[i];
+            int binding = layout->binding;
+            GL3_ASSERT(binding < MaxUniformBlocks);
+
+            if (seen[binding])
+            {
+                GL3_ASSERT(seen[binding] == layout);
+                continue;
+            }
+
+            seen[binding] = layout;
+
+            GLuint index = glGetUniformBlockIndex(program, layout->blockName);
+            if (index != GL_INVALID_INDEX)
+            {
+                glUniformBlockBinding(program, index, binding);
+            }
         }
     }
 }
+#endif
 
-static GLuint LinkShaderProgram(const char *name, GLuint vs, GLuint fs, Span<const VertexAttrib> attribs)
+#ifndef SHADER_RELOAD
+static GLuint LinkShaderProgram(const char *name, GLuint vs, GLuint fs, const ShaderBinding *attribs, int attribCount)
+#else
+static GLuint LinkShaderProgram(const char *name, GLuint vs, GLuint fs)
+#endif
 {
     GLuint program = glCreateProgram();
     glAttachShader(program, vs);
     glAttachShader(program, fs);
 
-    for (int i = 0; i < attribs.size(); i++)
+#ifndef SHADER_RELOAD
+    for (int i = 0; i < attribCount; i++)
     {
-        glBindAttribLocation(program, i, attribs[i].name);
+        glBindAttribLocation(program, attribs[i].slot, attribs[i].name);
     }
+#endif
 
     glLinkProgram(program);
 
@@ -345,54 +374,17 @@ static GLuint LinkShaderProgram(const char *name, GLuint vs, GLuint fs, Span<con
 }
 
 #ifndef SHADER_RELOAD
-static int BindingForBlock(const char *blockName)
+static void BuildFlatBlocks(ShaderHandle handle, GLuint program, const ShaderData &vertData, const ShaderData &fragData)
 {
-    for (int binding = 0; binding < MaxUniformBlocks; binding++)
-    {
-        if (!strcmp(blockName, s_blockNames[binding]))
-        {
-            return binding;
-        }
-    }
-
-    platformError("Unknown uniform block %s", blockName);
-}
-
-// FIXME: this sucks!!!
-static const ShaderData120 &FindShaderData120(const char *name)
-{
-    for (const ShaderData120 &entry : s_shaderData_120)
-    {
-        if (!strcmp(entry.name, name))
-        {
-            return entry;
-        }
-    }
-
-    platformError("No such shader embedded: %s", name);
-}
-
-static FlatBlock *BuildFlatBlocks(GLuint program, const char *shaderName)
-{
-    // FIXME: unfuck this!!!
-    char vertName[256];
-    char fragName[256];
-
-    snprintf(vertName, sizeof(vertName), "%s.vert", shaderName);
-    snprintf(fragName, sizeof(fragName), "%s.frag", shaderName);
-
-    const ShaderData120 &vertData = FindShaderData120(vertName);
-    const ShaderData120 &fragData = FindShaderData120(fragName);
-
     const UboLayout *layouts[MaxUniformBlocks]{};
-    int memberCount = 0;
 
-    for (const ShaderData120 *data : { &vertData, &fragData })
+    for (const ShaderData *data : { &vertData, &fragData })
     {
         for (int i = 0; i < data->uboCount; i++)
         {
             const UboLayout *layout = data->ubos[i];
-            int binding = BindingForBlock(layout->blockName);
+            int binding = layout->binding;
+            GL3_ASSERT(binding < MaxUniformBlocks);
 
             if (layouts[binding])
             {
@@ -401,25 +393,8 @@ static FlatBlock *BuildFlatBlocks(GLuint program, const char *shaderName)
             }
 
             layouts[binding] = layout;
-            memberCount += layout->memberCount;
         }
     }
-
-    if (!memberCount)
-    {
-        return nullptr;
-    }
-
-    // hellish malloc
-    // FIXME: this can be unfucked
-    constexpr int blocksSize = MaxUniformBlocks * sizeof(FlatBlock);
-    int locationsSize = memberCount * sizeof(GLint);
-
-    uint8_t *base = static_cast<uint8_t *>(malloc(blocksSize + locationsSize));
-    FlatBlock *blocks = reinterpret_cast<FlatBlock *>(base);
-    GLint *locations = reinterpret_cast<GLint *>(base + blocksSize);
-
-    memset(blocks, 0, blocksSize);
 
     for (int binding = 0; binding < MaxUniformBlocks; binding++)
     {
@@ -429,56 +404,68 @@ static FlatBlock *BuildFlatBlocks(GLuint program, const char *shaderName)
             continue;
         }
 
-        FlatBlock &block = blocks[binding];
+        FlatBlock &block = g_shaderFlatBlocks[handle][binding];
         block.layout = layout;
-        block.locations = locations;
+        block.locationOffset = static_cast<int>(s_state.flatLocations.size());
 
         for (int i = 0; i < layout->memberCount; i++)
         {
-            *locations++ = glGetUniformLocation(program, layout->members[i].name);
+            s_state.flatLocations.push_back(glGetUniformLocation(program, layout->members[i].name));
         }
     }
-
-    return blocks;
 }
 #endif
 
-static void BuildShaderVariant(const ShaderInfo &info, const std::string &baseVertSrc, const std::string &baseFragSrc, const std::string &prologue, int variantIndex)
+#ifndef SHADER_RELOAD
+static void BuildShaderVariant(
+    const ShaderInfo &info,
+    const ShaderData &vertData,
+    const ShaderData &fragData,
+    const std::string &baseVertSrc,
+    const std::string &baseFragSrc,
+    const std::string &prologue,
+    int variantIndex)
+#else
+static void BuildShaderVariant(
+    const ShaderInfo &info,
+    const std::string &baseVertSrc,
+    const std::string &baseFragSrc,
+    const std::string &prologue,
+    int variantIndex)
+#endif
 {
-    // creepy! but it'll work
-    byte *instancePtr = &info.instanceData[info.instanceDataSize * variantIndex];
-    BaseShader *instance = reinterpret_cast<BaseShader *>(instancePtr);
+    ShaderHandle handle = static_cast<ShaderHandle>(info.baseHandle + variantIndex);
 
-    if (instance->program)
+    if (g_shaderPrograms[handle])
     {
-        glDeleteProgram(instance->program);
-        instance->program = 0;
+        glDeleteProgram(g_shaderPrograms[handle]);
+        g_shaderPrograms[handle] = 0;
     }
 
-    free(instance->flatBlocks);
-    instance->flatBlocks = nullptr;
-
-    std::string fullVertSrc = GenerateVariantSource(prologue + baseVertSrc, info.options, variantIndex);
-    std::string fullFragSrc = GenerateVariantSource(prologue + baseFragSrc, info.options, variantIndex);
+    std::string fullVertSrc = GenerateVariantSource(prologue + baseVertSrc, info.defines, variantIndex);
+    std::string fullFragSrc = GenerateVariantSource(prologue + baseFragSrc, info.defines, variantIndex);
 
     GLuint vertShader = GetOrCompileShader(info.name, fullVertSrc, GL_VERTEX_SHADER);
     GLuint fragShader = GetOrCompileShader(info.name, fullFragSrc, GL_FRAGMENT_SHADER);
 
-    GLuint program = LinkShaderProgram(info.name, vertShader, fragShader, info.attributes);
-    instance->program = program;
-
-    if (GLAD_GL_ARB_uniform_buffer_object)
-    {
-        BindUniformBlocks(program);
-    }
-
-    SetupUniforms(info.name, program, instancePtr, info.uniforms);
+#ifndef SHADER_RELOAD
+    GLuint program = LinkShaderProgram(info.name, vertShader, fragShader, vertData.attribs, vertData.attribCount);
+#else
+    GLuint program = LinkShaderProgram(info.name, vertShader, fragShader);
+#endif
+    g_shaderPrograms[handle] = program;
 
 #ifndef SHADER_RELOAD
-    if (!GLAD_GL_ARB_uniform_buffer_object)
+    if (GLAD_GL_ARB_uniform_buffer_object)
     {
-        instance->flatBlocks = BuildFlatBlocks(program, info.name);
+        BindUniformBlocks(program, vertData, fragData);
     }
+    else
+    {
+        BuildFlatBlocks(handle, program, vertData, fragData);
+    }
+
+    SetupSamplers(program, vertData, fragData);
 #endif
 }
 
@@ -509,21 +496,58 @@ void shaderUpdate(bool forceRecompile)
 
     s_state.cacheGeneration++;
 
+#ifndef SHADER_RELOAD
+    memset(g_shaderFlatBlocks, 0, sizeof(g_shaderFlatBlocks));
+    s_state.flatLocations.clear();
+#endif
+
     // fit the lightgamma curve (FIXME)
     std::string lightgammaSource = LightGammaGLSL(s_state.gamma, s_state.lightgamma, s_state.brightness);
 
     for (int i = 0; i < s_state.registeredCount; i++)
     {
         const ShaderInfo &info = s_state.registeredShaders[i];
+        int variantCount = static_cast<int>(1 << info.defines.size());
 
         std::string baseVert, baseFrag;
+#ifdef SHADER_RELOAD
         LoadShaderPairSource(info.name, baseVert, baseFrag);
 
-        for (int v = 0; v < info.variantCount; v++)
+        for (int v = 0; v < variantCount; v++)
         {
             BuildShaderVariant(info, baseVert, baseFrag, lightgammaSource, v);
         }
+#else
+        char vertName[256];
+        char fragName[256];
+
+        snprintf(vertName, sizeof(vertName), "%s.vert", info.name);
+        snprintf(fragName, sizeof(fragName), "%s.frag", info.name);
+
+        const ShaderData &vertData = FindShaderData(vertName);
+        const ShaderData &fragData = FindShaderData(fragName);
+
+        if (GLAD_GL_ARB_uniform_buffer_object)
+        {
+            baseVert.assign(reinterpret_cast<const char *>(vertData.data140), vertData.size140);
+            baseFrag.assign(reinterpret_cast<const char *>(fragData.data140), fragData.size140);
+        }
+        else
+        {
+            baseVert.assign(reinterpret_cast<const char *>(vertData.data120), vertData.size120);
+            baseFrag.assign(reinterpret_cast<const char *>(fragData.data120), fragData.size120);
+        }
+
+        for (int v = 0; v < variantCount; v++)
+        {
+            BuildShaderVariant(info, vertData, fragData, baseVert, baseFrag, lightgammaSource, v);
+        }
+#endif
     }
+
+#ifndef SHADER_RELOAD
+    g_flatUniformLocations = s_state.flatLocations.data();
+#endif
 
     // delete shaders that are not used by the current programs (probably won't be used by future programs either)
     for (auto it = s_state.shaderCache.begin(); it != s_state.shaderCache.end();)
@@ -553,25 +577,23 @@ void shaderUpdateGamma(float brightness, float gamma, float lightgamma, bool ove
     }
 }
 
-void shaderRegister(
-    byte *shaderStructs,
-    int shaderStructSize,
-    int shaderCount,
-    const char *name,
-    Span<const VertexAttrib> attributes,
-    Span<const ShaderUniform> uniforms,
-    Span<const ShaderOption> options)
+ShaderHandle shaderRegister(const char *name, Span<const char *const> defines)
 {
     GL3_ASSERT(s_state.registeredCount < MaxRegisteredShaders);
+    GL3_ASSERT(defines.size() < 8);
+
+    int variantCount = 1 << defines.size();
+    GL3_ASSERT(s_state.programCount + variantCount <= MaxShaderPrograms);
+
+    ShaderHandle base = static_cast<ShaderHandle>(s_state.programCount);
+    s_state.programCount += variantCount;
 
     ShaderInfo &info = s_state.registeredShaders[s_state.registeredCount++];
     info.name = name;
-    info.instanceData = shaderStructs;
-    info.instanceDataSize = shaderStructSize;
-    info.variantCount = shaderCount;
-    info.attributes = attributes;
-    info.uniforms = uniforms;
-    info.options = options;
+    info.baseHandle = base;
+    info.defines = defines;
+
+    return base;
 }
 
 }

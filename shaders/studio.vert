@@ -1,16 +1,15 @@
 #include "common.glsl"
 
-in vec3 a_position;
-in vec3 a_normal;
-in vec2 a_texCoord;
-in float a_bone;
-
+layout(location = 0) in vec3 a_position;
+layout(location = 1) in vec2 a_texCoord;
+layout(location = 2) in float a_bone;
+layout(location = 3) in vec3 a_normal;
 #if defined(GLOWSHELL)
-in vec3 a_smoothNormal;
+layout(location = 4) in vec3 a_smoothNormal;
 #endif
 
 // per studio model, must match c++ code
-layout(std140) uniform ModelConstants
+layout(std140, binding = 3) uniform ModelConstants
 {
     vec4 renderColor;
     vec4 renderColorLinear; // only used by the elight path
@@ -27,12 +26,12 @@ layout(std140) uniform ModelConstants
     bool additive;
 };
 
-layout(std140) uniform BoneConstants
+layout(std140, binding = 2) uniform BoneConstants
 {
     mat3x4 bones[MAX_SHADER_BONES];
 };
 
-layout(std140) uniform TextureConstants
+layout(std140, binding = 4) uniform TextureConstants
 {
     // only used for glowshell
     vec2 uvScale;

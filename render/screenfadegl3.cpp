@@ -4,17 +4,13 @@
 namespace Render
 {
 
-static const VertexAttrib s_vertexAttribs[] = {
-    { &Vector2::x, "a_position" },
-};
-
-static BaseShader s_shader;
+static ShaderHandle s_shader;
 
 static GLuint s_vertexBuffer;
 
 void screenFadeInit()
 {
-    shaderRegister(s_shader, "screenfade", s_vertexAttribs, {});
+    s_shader = shaderRegister("screenfade");
 
     // fullscreen triangle
     const Vector2 vertices[] = {
@@ -95,12 +91,13 @@ void screenFadeDraw()
     }
 
     {
-        glUseProgram(s_shader.program);
+        GLuint program = g_shaderPrograms[s_shader];
+        glUseProgram(program);
 
         // FIXME: clunky... maybe this should be in an existing constant buffer
         // i wiped away the plain uniform infra, and shader compilation is deferred,
         // so we can't fetch this in screenFadeInit
-        glUniform4fv(glGetUniformLocation(s_shader.program, "u_color"), 1, &color.x);
+        glUniform4fv(glGetUniformLocation(program, "u_color"), 1, &color.x);
 
         glBindBuffer(GL_ARRAY_BUFFER, s_vertexBuffer);
         glEnableVertexAttribArray(0);

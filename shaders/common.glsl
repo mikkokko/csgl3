@@ -6,7 +6,7 @@
 #define M_PI 3.14159265358979323846
 
 // needs to match the c++ code
-layout(std140) uniform FrameConstants
+layout(std140, binding = 0) uniform FrameConstants
 {
     mat4 viewProjectionMatrix;
     mat4 skyMatrix; // sky is rendered every frame so leave this here for now
@@ -36,7 +36,7 @@ const float k_brightnessClamped = clamp(V_BRIGHTNESS, 0.0, 1.0);
 const float k_brighten = 0.125 - k_brightnessClamped * k_brightnessClamped * 0.075;
 
 // constant buffer for all things fog
-layout(std140) uniform FogConstants
+layout(std140, binding = 1) uniform FogConstants
 {
     // rgb color
     vec4 fogColor;

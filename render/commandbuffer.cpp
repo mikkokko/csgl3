@@ -197,13 +197,10 @@ static int UboTypeSize(UboType type)
     return 0;
 }
 
-static void FlushFlatUbos(BaseShader *shader, FlatUboBinding *flatUboBindings)
+static void FlushFlatUbos(ShaderHandle shader, FlatUboBinding *flatUboBindings)
 {
-    FlatBlock *blocks = shader->flatBlocks;
-    if (!blocks)
-    {
-        return;
-    }
+    GL3_ASSERT(shader);
+    FlatBlock *blocks = g_shaderFlatBlocks[shader];
 
     for (int i = 0; i < MaxUniformBlocks; i++)
     {
@@ -225,10 +222,11 @@ static void FlushFlatUbos(BaseShader *shader, FlatUboBinding *flatUboBindings)
         block.sequence = binding.sequence;
 
         const UboLayout *layout = block.layout;
+        const GLint *locations = g_flatUniformLocations + block.locationOffset;
 
         for (int j = 0; j < layout->memberCount; j++)
         {
-            GLint location = block.locations[j];
+            GLint location = locations[j];
             if (location == -1)
             {
                 continue;
@@ -259,7 +257,7 @@ void commandExecute()
     GL3_ASSERT(s_readOffset == 0);
 
     // ugh, need to store some state for the flattened ubos
-    BaseShader *shader = nullptr;
+    ShaderHandle shader = 0;
     FlatUboBinding flatUboBindings[MaxUniformBlocks]{};
 
     while (!IsFinished())
@@ -391,8 +389,8 @@ void commandExecute()
 
         case CmdUseProgram:
         {
-            shader = ReadWord<BaseShader *>();
-            glUseProgram(shader->program);
+            shader = static_cast<ShaderHandle>(ReadWord<uint32_t>());
+            glUseProgram(g_shaderPrograms[shader]);
         }
         break;
 
@@ -664,15 +662,16 @@ void commandPolygonOffset(GLfloat factor, GLfloat units)
     WriteWord(units);
 }
 
-void commandUseProgram(BaseShader *shader)
+void commandUseProgram(ShaderHandle shader)
 {
     GL3_ASSERT(s_recording);
+    GL3_ASSERT(shader);
 
     if (g_shadowState.shader != shader)
     {
         g_shadowState.shader = shader;
         WriteWord(CmdUseProgram);
-        WriteWord(shader);
+        WriteWord(static_cast<uint32_t>(shader));
     }
 }
 

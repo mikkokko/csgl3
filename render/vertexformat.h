@@ -28,7 +28,7 @@ struct VertexAttrib
 {
     // convenience helper
     template<typename Field, typename Vertex>
-    VertexAttrib(const Field Vertex::*ptr, const char *_name, bool _normalized = false)
+    VertexAttrib(const Field Vertex::*ptr, bool _normalized = false)
     {
         const Vertex *object = nullptr;
         const Field *field = &(object->*ptr);
@@ -36,14 +36,12 @@ struct VertexAttrib
         type = GLType(field);
         size = ComponentCount(field);
         normalized = _normalized;
-        name = _name;
     }
 
     int offset;
     GLenum type;
     int size;
     bool normalized;
-    const char *name; // a_##name
 };
 
 struct VertexFormat

@@ -3,7 +3,6 @@
 #include "gamma.h"
 #include "commandbuffer.h"
 #include "texture.h"
-#include "brush.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -11,11 +10,7 @@
 namespace Render
 {
 
-static const ShaderUniform s_uniforms[] = {
-    { "u_texture", 0 }
-};
-
-static BaseShader s_shader;
+static ShaderHandle s_shader;
 
 static char s_skyboxName[32];
 static GLuint s_texture;
@@ -41,7 +36,7 @@ void skyboxInit()
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
     }
 
-    shaderRegister(s_shader, "sky", g_brushVertexFormat.attribs, s_uniforms);
+    s_shader = shaderRegister("sky");
 }
 
 static bool LoadFace(const char *skyboxName, int faceIndex, int &wishWidth, int &wishHeight)
@@ -139,7 +134,7 @@ bool skyboxDrawBegin()
         return false;
     }
 
-    commandUseProgram(&s_shader);
+    commandUseProgram(s_shader);
 
     commandBindTexture(0, GL_TEXTURE_CUBE_MAP, s_texture);
 

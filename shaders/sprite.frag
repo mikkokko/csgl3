@@ -1,6 +1,6 @@
 #include "common.glsl"
 
-uniform sampler2D u_texture;
+layout(binding = 0) uniform sampler2D u_texture;
 
 in vec4 f_color;
 in vec2 f_texCoord;
