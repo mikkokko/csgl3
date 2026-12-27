@@ -7,20 +7,11 @@
 namespace Render
 {
 
-struct ImmediateVertex
-{
-    Vector3 position;
-    Vector2 texCoord;
-    uint8_t color[4];
-};
-
-static const VertexAttrib s_vertexAttribs[] = {
+static const VertexFormat s_vertexFormat = MakeVertexFormat<ImmediateVertex>({
     { &ImmediateVertex::position },
     { &ImmediateVertex::texCoord },
-    { &ImmediateVertex::color, true },
-};
-
-static const VertexFormat s_vertexFormat{ sizeof(ImmediateVertex), s_vertexAttribs };
+    { &ImmediateVertex::color, true }
+});
 
 static constexpr const char *s_shaderDefines[] = {
     "ALPHA_TEST"
@@ -33,44 +24,84 @@ struct SpriteShaderOptions
 };
 
 static ShaderHandle s_shader;
+static ShaderHandle s_program;
 
-struct Primitive
+struct ImmediateState
+{
+    GLuint texture{};
+    uint16_t blendSrc{ GL_SRC_ALPHA };
+    uint16_t blendDst{ GL_ONE_MINUS_SRC_ALPHA };
+    GLboolean blendEnable{ GL_FALSE };
+    GLboolean cullFace{ GL_TRUE };
+    GLboolean depthTest{ GL_TRUE };
+    GLboolean depthMask{ GL_TRUE };
+    bool fogEnable{ false };
+};
+
+static ImmediateState s_pendingState;
+static ImmediateState s_batchState;
+
+struct ImmediatePrimitive
 {
     uint16_t mode; // GLenum
     uint16_t vertexCount;
 };
 
-// 16 bit indices, so this should be 65536, but have it at 65535
-// so we can have Primitive::vertexCount as an uint16 without overflow woes
-constexpr int MaxStageVertices = UINT16_MAX;
+static bool ImmediateStateEqual(const ImmediateState &a, const ImmediateState &b)
+{
+    return a.texture == b.texture
+        && a.blendEnable == b.blendEnable
+        && a.cullFace == b.cullFace
+        && a.depthTest == b.depthTest
+        && a.depthMask == b.depthMask
+        && a.fogEnable == b.fogEnable
+        && (!a.blendEnable || (a.blendSrc == b.blendSrc && a.blendDst == b.blendDst));
+}
 
 // worst case is all triangles
-constexpr int MaxStagePrimitives = MaxStageVertices / 3;
+constexpr int MaxImmediatePrimitives = MaxImmediateVertices / 3;
 
-static bool s_active;
+bool g_immediateActive;
 
-static ImmediateVertex *s_stageVertices;
-static int s_stageVertexCount;
+ImmediateVertexState g_immediateVertexState;
 
-static Primitive *s_stagePrimitives;
+static BufferSpanT<ImmediateVertex> s_vertexSpan;
+
+static ImmediatePrimitive *s_stagePrimitives;
 static int s_stagePrimitiveCount;
 
 // number of indices the staged primitives are going to generate
 static int s_stageIndexCount;
 
 static GLenum s_currentMode;
-static int s_primitiveStartVertex;
-
-// current vertex attributes
-static ImmediateVertex s_currentVertex;
+static ImmediateVertex *s_primitiveStart;
 
 static uint16_t *EmitTRIANGLES(uint16_t *dst, int first, int vertexCount)
 {
-    for (int i = 0; i + 3 <= vertexCount; i += 3)
+    GL3_ASSERT((vertexCount % 3) == 0);
+    int count = vertexCount;
+    uint16_t b = static_cast<uint16_t>(first);
+
+    if (count >= 8)
     {
-        *dst++ = static_cast<uint16_t>(first + i + 0);
-        *dst++ = static_cast<uint16_t>(first + i + 1);
-        *dst++ = static_cast<uint16_t>(first + i + 2);
+        __m128i v = _mm_add_epi16(
+            _mm_set1_epi16(static_cast<short>(b)),
+            _mm_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7));
+        const __m128i step8 = _mm_set1_epi16(8);
+
+        do
+        {
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), v);
+            v = _mm_add_epi16(v, step8);
+            dst += 8;
+            b = static_cast<uint16_t>(b + 8);
+            count -= 8;
+        } while (count >= 8);
+    }
+
+    while (count-- > 0)
+    {
+        *dst++ = b++;
     }
 
     return dst;
@@ -78,14 +109,42 @@ static uint16_t *EmitTRIANGLES(uint16_t *dst, int first, int vertexCount)
 
 static uint16_t *EmitQUADS(uint16_t *dst, int first, int vertexCount)
 {
-    for (int i = 0; i + 4 <= vertexCount; i += 4)
+    GL3_ASSERT((vertexCount % 4) == 0);
+    int quadCount = vertexCount / 4;
+    uint16_t b = static_cast<uint16_t>(first);
+
+    if (quadCount >= 4)
     {
-        *dst++ = static_cast<uint16_t>(first + i + 0);
-        *dst++ = static_cast<uint16_t>(first + i + 1);
-        *dst++ = static_cast<uint16_t>(first + i + 2);
-        *dst++ = static_cast<uint16_t>(first + i + 0);
-        *dst++ = static_cast<uint16_t>(first + i + 2);
-        *dst++ = static_cast<uint16_t>(first + i + 3);
+        const __m128i base = _mm_set1_epi16(static_cast<short>(b));
+        const __m128i step16 = _mm_set1_epi16(16);
+        __m128i v0 = _mm_add_epi16(base, _mm_setr_epi16(0, 1, 2, 0, 2, 3, 4, 5));
+        __m128i v1 = _mm_add_epi16(base, _mm_setr_epi16(6, 4, 6, 7, 8, 9, 10, 8));
+        __m128i v2 = _mm_add_epi16(base, _mm_setr_epi16(10, 11, 12, 13, 14, 12, 14, 15));
+
+        do
+        {
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 0), v0);
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 8), v1);
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 16), v2);
+            v0 = _mm_add_epi16(v0, step16);
+            v1 = _mm_add_epi16(v1, step16);
+            v2 = _mm_add_epi16(v2, step16);
+            dst += 24;
+            b = static_cast<uint16_t>(b + 16);
+            quadCount -= 4;
+        } while (quadCount >= 4);
+    }
+
+    while (quadCount-- > 0)
+    {
+        dst[0] = b;
+        dst[1] = static_cast<uint16_t>(b + 1);
+        dst[2] = static_cast<uint16_t>(b + 2);
+        dst[3] = b;
+        dst[4] = static_cast<uint16_t>(b + 2);
+        dst[5] = static_cast<uint16_t>(b + 3);
+        dst += 6;
+        b = static_cast<uint16_t>(b + 4);
     }
 
     return dst;
@@ -93,14 +152,43 @@ static uint16_t *EmitQUADS(uint16_t *dst, int first, int vertexCount)
 
 static uint16_t *EmitQUAD_STRIP(uint16_t *dst, int first, int vertexCount)
 {
-    for (int i = 2; i + 1 < vertexCount; i += 2)
+    GL3_ASSERT(vertexCount >= 4);
+
+    int quadCount = (vertexCount - 2) / 2;
+    uint16_t b = static_cast<uint16_t>(first);
+
+    if (quadCount >= 4)
     {
-        *dst++ = static_cast<uint16_t>(first + i - 2);
-        *dst++ = static_cast<uint16_t>(first + i - 1);
-        *dst++ = static_cast<uint16_t>(first + i + 1);
-        *dst++ = static_cast<uint16_t>(first + i - 2);
-        *dst++ = static_cast<uint16_t>(first + i + 1);
-        *dst++ = static_cast<uint16_t>(first + i + 0);
+        const __m128i base = _mm_set1_epi16(static_cast<short>(b));
+        const __m128i step8 = _mm_set1_epi16(8);
+        __m128i v0 = _mm_add_epi16(base, _mm_setr_epi16(0, 1, 3, 0, 3, 2, 2, 3));
+        __m128i v1 = _mm_add_epi16(base, _mm_setr_epi16(5, 2, 5, 4, 4, 5, 7, 4));
+        __m128i v2 = _mm_add_epi16(base, _mm_setr_epi16(7, 6, 6, 7, 9, 6, 9, 8));
+
+        do
+        {
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 0), v0);
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 8), v1);
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dst + 16), v2);
+            v0 = _mm_add_epi16(v0, step8);
+            v1 = _mm_add_epi16(v1, step8);
+            v2 = _mm_add_epi16(v2, step8);
+            dst += 24;
+            b = static_cast<uint16_t>(b + 8);
+            quadCount -= 4;
+        } while (quadCount >= 4);
+    }
+
+    while (quadCount-- > 0)
+    {
+        dst[0] = b;
+        dst[1] = static_cast<uint16_t>(b + 1);
+        dst[2] = static_cast<uint16_t>(b + 3);
+        dst[3] = b;
+        dst[4] = static_cast<uint16_t>(b + 3);
+        dst[5] = static_cast<uint16_t>(b + 2);
+        dst += 6;
+        b = static_cast<uint16_t>(b + 2);
     }
 
     return dst;
@@ -113,75 +201,55 @@ static void EmitIndices(uint16_t *spanData, int indexBias)
 
     for (int i = 0; i < s_stagePrimitiveCount; i++)
     {
-        const Primitive &primitive = s_stagePrimitives[i];
-        int primitiveVertexCount = primitive.vertexCount;
+        ImmediatePrimitive primitive = s_stagePrimitives[i];
 
         switch (primitive.mode)
         {
         case GL_TRIANGLES:
-            dst = EmitTRIANGLES(dst, first, primitiveVertexCount);
+            dst = EmitTRIANGLES(dst, first, primitive.vertexCount);
             break;
 
         case GL_QUADS:
-            dst = EmitQUADS(dst, first, primitiveVertexCount);
+            dst = EmitQUADS(dst, first, primitive.vertexCount);
             break;
 
         case GL_QUAD_STRIP:
-            dst = EmitQUAD_STRIP(dst, first, primitiveVertexCount);
+            dst = EmitQUAD_STRIP(dst, first, primitive.vertexCount);
             break;
 
         default:
-            // already encountered by PrimitiveIndexCount
+            // already validated by immediateEnd
             GL3_ASSERT(false);
             break;
         }
 
-        first += primitiveVertexCount;
+        first += primitive.vertexCount;
     }
 
     GL3_ASSERT(dst - spanData == s_stageIndexCount);
 }
 
-static int PrimitiveIndexCount(GLenum mode, int vertexCount)
-{
-    switch (mode)
-    {
-    case GL_TRIANGLES:
-        return (vertexCount / 3) * 3;
-
-    case GL_QUADS:
-        return (vertexCount / 4) * 6;
-
-    case GL_QUAD_STRIP:
-        return (vertexCount >= 4) ? ((vertexCount - 2) / 2) * 6 : 0;
-    }
-
-    // don't sweep these under the rug
-    platformError("Unsupported primitive type 0x%04x", mode);
-}
-
 static void Flush()
 {
-    if (!s_stageIndexCount)
-    {
-        // shouldn't have to wipe these but just in case
-        s_stageVertexCount = 0;
-        s_stagePrimitiveCount = 0;
-        return;
-    }
+    GL3_ASSERT(s_stagePrimitiveCount > 0);
+    GL3_ASSERT(s_stageIndexCount > 0);
+    GL3_ASSERT(s_vertexSpan.data);
 
-    int vertexCount = s_stageVertexCount;
+    int vertexCount = static_cast<int>(g_immediateVertexState.vertexCur - s_vertexSpan.data);
+    GL3_ASSERT(vertexCount > 0);
 
-    auto vertexSpan = dynamicVertexDataBegin<ImmediateVertex>(vertexCount);
-    memcpy(vertexSpan.data, s_stageVertices, vertexCount * sizeof(ImmediateVertex));
+    BufferSpanT<ImmediateVertex> vertexSpan = s_vertexSpan;
     dynamicVertexDataEnd<ImmediateVertex>(vertexCount);
+    s_vertexSpan = {};
+    g_immediateVertexState.vertexCur = nullptr;
+    g_immediateVertexState.vertexEnd = nullptr;
 
     GL3_ASSERT((vertexSpan.byteOffset % sizeof(ImmediateVertex)) == 0);
     int baseVertex = vertexSpan.byteOffset / sizeof(ImmediateVertex);
 
     // avoid using a non zero base vertex by any means necessary
     int indexBias = 0;
-    if (baseVertex + vertexCount <= MaxStageVertices)
+    if (baseVertex + vertexCount <= MaxImmediateVertices)
     {
         indexBias = baseVertex;
         baseVertex = 0;
@@ -190,6 +258,22 @@ static void Flush()
     auto indexSpan = dynamicIndexDataBegin<uint16_t>(s_stageIndexCount);
     EmitIndices(indexSpan.data, indexBias);
     dynamicIndexDataEnd<uint16_t>(s_stageIndexCount);
+
+    commandUseProgram(s_program);
+
+    commandBlendEnable(s_batchState.blendEnable);
+
+    if (s_batchState.blendEnable)
+    {
+        commandBlendFunc(s_batchState.blendSrc, s_batchState.blendDst);
+    }
+
+    commandCullFace(s_batchState.cullFace);
+    commandDepthTest(s_batchState.depthTest);
+    commandDepthMask(s_batchState.depthMask);
+    renderFogEnable(s_batchState.fogEnable);
+
+    commandBindTexture(0, GL_TEXTURE_2D, s_batchState.texture);
 
     commandBindVertexBuffer(vertexSpan.buffer, s_vertexFormat, baseVertex);
 
@@ -201,33 +285,49 @@ static void Flush()
         GL_UNSIGNED_SHORT,
         indexSpan.byteOffset);
 
-    s_stageVertexCount = 0;
     s_stagePrimitiveCount = 0;
     s_stageIndexCount = 0;
 }
 
 void immediateInit()
 {
-    s_stageVertices = memoryStaticAlloc<ImmediateVertex>(MaxStageVertices);
-    s_stagePrimitives = memoryStaticAlloc<Primitive>(MaxStagePrimitives);
+    s_stagePrimitives = memoryStaticAlloc<ImmediatePrimitive>(MaxImmediatePrimitives);
     s_shader = shaderRegister<SpriteShaderOptions>("sprite", s_shaderDefines);
 }
 
 void immediateDrawStart(bool alphaTest)
 {
-    GL3_ASSERT(!s_active);
-    s_active = true;
+    GL3_ASSERT(!g_immediateActive);
+    GL3_ASSERT(!s_vertexSpan.data);
+    GL3_ASSERT(s_stagePrimitiveCount == 0);
+    GL3_ASSERT(s_stageIndexCount == 0);
+    g_immediateActive = true;
 
     SpriteShaderOptions options{};
     options.alphaTest = alphaTest;
-    commandUseProgram(shaderSelect(s_shader, options));
+    s_program = shaderSelect(s_shader, options);
+
+    s_pendingState = {};
+    s_pendingState.fogEnable = renderIsFogEnabled();
 }
 
 void immediateDrawEnd()
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
 
-    Flush();
+    if (s_stagePrimitiveCount > 0)
+    {
+        Flush();
+    }
+    else if (s_vertexSpan.data)
+    {
+        // wtf? can this happen
+        GL3_ASSERT(g_immediateVertexState.vertexCur == s_vertexSpan.data);
+        dynamicVertexDataEnd<ImmediateVertex>(0);
+        s_vertexSpan = {};
+        g_immediateVertexState.vertexCur = nullptr;
+        g_immediateVertexState.vertexEnd = nullptr;
+    }
 
     // restore state... this is dumb but no other way currently
     commandBlendEnable(GL_FALSE);
@@ -235,142 +335,146 @@ void immediateDrawEnd()
     commandDepthMask(GL_TRUE);
     commandCullFace(GL_TRUE);
 
-    s_active = false;
-}
-
-bool immediateIsActive()
-{
-    return s_active;
+    g_immediateActive = false;
 }
 
 void immediateBlendEnable(GLboolean enable)
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
 
-    if (g_shadowState.blendEnable != enable)
-    {
-        Flush();
-        commandBlendEnable(enable);
-    }
+    s_pendingState.blendEnable = enable ? GL_TRUE : GL_FALSE;
 }
 
 void immediateBlendFunc(GLenum sfactor, GLenum dfactor)
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
 
-    if (g_shadowState.blendSrc != sfactor || g_shadowState.blendDst != dfactor)
-    {
-        Flush();
-        commandBlendFunc(sfactor, dfactor);
-    }
+    s_pendingState.blendSrc = static_cast<uint16_t>(sfactor);
+    s_pendingState.blendDst = static_cast<uint16_t>(dfactor);
 }
 
 void immediateCullFace(GLboolean enable)
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
 
-    if (g_shadowState.cullFace != enable)
-    {
-        Flush();
-        commandCullFace(enable);
-    }
+    s_pendingState.cullFace = enable;
 }
 
 void immediateDepthTest(GLboolean enable)
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
 
-    if (g_shadowState.depthTest != enable)
-    {
-        Flush();
-        commandDepthTest(enable);
-    }
+    s_pendingState.depthTest = enable;
 }
 
 void immediateDepthMask(GLboolean flag)
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
 
-    if (g_shadowState.depthMask != flag)
-    {
-        Flush();
-        commandDepthMask(flag);
-    }
+    s_pendingState.depthMask = flag;
+}
+
+void immediateFogEnable(bool enable)
+{
+    GL3_ASSERT(g_immediateActive);
+
+    s_pendingState.fogEnable = (enable && g_state.sceneHasFog);
 }
 
 void immediateBindTexture(GLuint texture)
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
 
-    if (g_shadowState.texture2Ds[0] != texture)
-    {
-        Flush();
-        commandBindTexture(0, GL_TEXTURE_2D, texture);
-    }
+    s_pendingState.texture = texture;
 }
 
 void immediateBegin(GLenum mode)
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
 
-    s_currentMode = mode;
-    s_primitiveStartVertex = s_stageVertexCount;
-}
-
-void immediateColor4f(float r, float g, float b, float a)
-{
-    GL3_ASSERT(s_active);
-
-    s_currentVertex.color[0] = static_cast<uint8_t>(Q_clamp(r * 255.0f, 0.0f, 255.0f));
-    s_currentVertex.color[1] = static_cast<uint8_t>(Q_clamp(g * 255.0f, 0.0f, 255.0f));
-    s_currentVertex.color[2] = static_cast<uint8_t>(Q_clamp(b * 255.0f, 0.0f, 255.0f));
-    s_currentVertex.color[3] = static_cast<uint8_t>(Q_clamp(a * 255.0f, 0.0f, 255.0f));
-}
-
-void immediateTexCoord2f(float s, float t)
-{
-    GL3_ASSERT(s_active);
-
-    s_currentVertex.texCoord = { s, t };
-}
-
-void immediateVertex3f(float x, float y, float z)
-{
-    GL3_ASSERT(s_active);
-
-    if (s_stageVertexCount >= MaxStageVertices)
+    if (s_stagePrimitiveCount > 0 && !ImmediateStateEqual(s_pendingState, s_batchState))
     {
-        platformError("Immediate mode vertex overflow");
+        Flush();
     }
 
-    s_currentVertex.position = { x, y, z };
-    s_stageVertices[s_stageVertexCount++] = s_currentVertex;
+    if (s_stagePrimitiveCount == 0)
+    {
+        s_batchState = s_pendingState;
+    }
+
+    if (!s_vertexSpan.data)
+    {
+        // FIXME: this is an overkill... too bad? the staging buffer method was way too slow...
+        s_vertexSpan = dynamicVertexDataBegin<ImmediateVertex>(MaxImmediateVertices);
+        g_immediateVertexState.vertexCur = s_vertexSpan.data;
+        g_immediateVertexState.vertexEnd = s_vertexSpan.data + MaxImmediateVertices;
+    }
+
+    s_currentMode = mode;
+    s_primitiveStart = g_immediateVertexState.vertexCur;
 }
 
 void immediateEnd()
 {
-    GL3_ASSERT(s_active);
+    GL3_ASSERT(g_immediateActive);
+    GL3_ASSERT(g_immediateVertexState.vertexCur >= s_primitiveStart);
 
-    GL3_ASSERT(s_stageVertexCount >= s_primitiveStartVertex);
-    int vertexCount = s_stageVertexCount - s_primitiveStartVertex;
+    int vertexCount = static_cast<int>(g_immediateVertexState.vertexCur - s_primitiveStart);
+    int indexCount;
 
-    int indexCount = PrimitiveIndexCount(s_currentMode, vertexCount);
-    if (!indexCount)
+    switch (s_currentMode)
     {
-        // shouldn't happen
-        s_stageVertexCount = s_primitiveStartVertex;
+    case GL_TRIANGLES:
+        vertexCount = (vertexCount / 3) * 3;
+        indexCount = vertexCount;
+        break;
+
+    case GL_QUADS:
+    {
+        int quadCount = vertexCount / 4;
+        vertexCount = quadCount * 4;
+        indexCount = quadCount * 6;
+        break;
+    }
+
+    case GL_QUAD_STRIP:
+        indexCount = vertexCount >= 4 ? ((vertexCount - 2) / 2) * 6 : 0;
+        break;
+
+    default:
+        // don't sweep these under the rug
+        platformError("Unsupported primitive type 0x%04x", s_currentMode);
+    }
+
+    if (indexCount == 0)
+    {
+        g_immediateVertexState.vertexCur = s_primitiveStart;
         return;
     }
 
     GL3_ASSERT(vertexCount <= UINT16_MAX);
-    GL3_ASSERT(s_stagePrimitiveCount < MaxStagePrimitives);
+
+    g_immediateVertexState.vertexCur = s_primitiveStart + vertexCount;
+    s_stageIndexCount += indexCount;
+
+    // try to merge primitives so we have less Emit* calls...
+    if (s_currentMode != GL_QUAD_STRIP && s_stagePrimitiveCount > 0)
+    {
+        ImmediatePrimitive &prev = s_stagePrimitives[s_stagePrimitiveCount - 1];
+        if (prev.mode == s_currentMode)
+        {
+            GL3_ASSERT(prev.vertexCount + vertexCount <= UINT16_MAX);
+            prev.vertexCount = static_cast<uint16_t>(prev.vertexCount + vertexCount);
+            return;
+        }
+    }
+
+    GL3_ASSERT(s_stagePrimitiveCount < MaxImmediatePrimitives);
 
     s_stagePrimitives[s_stagePrimitiveCount++] = {
         static_cast<uint16_t>(s_currentMode),
         static_cast<uint16_t>(vertexCount)
     };
-
-    s_stageIndexCount += indexCount;
 }
 
 }

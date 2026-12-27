@@ -7,6 +7,7 @@
 #include "internal.h"
 #include "hudgl3.h"
 #include "lightstyle.h"
+#include "studio_render.h"
 
 namespace Render
 {
@@ -18,6 +19,9 @@ struct StudioShadow
 };
 
 triangleapi_t g_triapiGL1;
+
+// switch out triapi function pointers when gl3 rendering
+static triangleapi_t s_triapiOutOfFrame;
 
 static cvar_t *gl_fog;
 
@@ -33,11 +37,7 @@ static float s_alpha;
 
 static void RenderMode(int mode)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.RenderMode(mode);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     s_rendermode = mode;
 
@@ -74,11 +74,7 @@ static void RenderMode(int mode)
 
 static void Begin(int primitiveCode)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.Begin(primitiveCode);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     GL3_ASSERT(primitiveCode >= TRI_TRIANGLES && primitiveCode <= TRI_QUAD_STRIP);
     static const int remapMode[] = {
@@ -96,22 +92,14 @@ static void Begin(int primitiveCode)
 
 static void End(void)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.End();
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     immediateEnd();
 }
 
 static void Color4f(float r, float g, float b, float a)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.Color4f(r, g, b, a);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     // TODO: find everyone associated with condition zero and kill them
     s_red = r;
@@ -131,11 +119,7 @@ static void Color4f(float r, float g, float b, float a)
 
 static void Color4ub(unsigned char r, unsigned char g, unsigned char b, unsigned char a)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.Color4ub(r, g, b, a);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     s_red = r * (1.0f / 255);
     s_green = g * (1.0f / 255);
@@ -147,55 +131,35 @@ static void Color4ub(unsigned char r, unsigned char g, unsigned char b, unsigned
 
 static void TexCoord2f(float u, float v)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.TexCoord2f(u, v);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     immediateTexCoord2f(u, v);
 }
 
 static void Vertex3fv(float *worldPnt)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.Vertex3fv(worldPnt);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     immediateVertex3f(worldPnt[0], worldPnt[1], worldPnt[2]);
 }
 
 static void Vertex3f(float x, float y, float z)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.Vertex3f(x, y, z);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     immediateVertex3f(x, y, z);
 }
 
 static void Brightness(float brightness)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.Brightness(brightness);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     immediateColor4f(s_red * s_alpha * brightness, s_green * s_alpha * brightness, s_blue * s_alpha * brightness, 1.0f);
 }
 
 static void CullFace(TRICULLSTYLE style)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.CullFace(style);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     switch (style)
     {
@@ -215,10 +179,7 @@ static void CullFace(TRICULLSTYLE style)
 
 static int SpriteTexture(struct model_s *pSpriteModel, int frame)
 {
-    if (!g_state.inFrame)
-    {
-        return g_triapiGL1.SpriteTexture(pSpriteModel, frame);
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     SpriteInfo spriteInfo;
     if (!internalGetSpriteInfo(pSpriteModel, frame, &spriteInfo))
@@ -227,10 +188,10 @@ static int SpriteTexture(struct model_s *pSpriteModel, int frame)
         return 0;
     }
 
-    if (!immediateIsActive())
+    if (!g_immediateActive)
     {
         // NOTE: we also support this when called outside of an immediate frame (used for glowshell texture)
-        commandBindTexture(0, GL_TEXTURE_2D, spriteInfo.texture);
+        studioSetGlowShellTexture(spriteInfo.texture);
         return 1;
     }
 
@@ -240,10 +201,7 @@ static int SpriteTexture(struct model_s *pSpriteModel, int frame)
 
 static int WorldToScreen(float *world, float *screen)
 {
-    if (!g_state.inFrame) // fixme
-    {
-        return g_triapiGL1.WorldToScreen(world, screen);
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     return hudWorldToScreen(world, screen[0], screen[1]);
 }
@@ -264,22 +222,14 @@ static void Fog(float flFogColor[3], float flStart, float flEnd, int bOn)
 
 static void ScreenToWorld(float *screen, float *world)
 {
-    if (!g_state.inFrame) // fixme
-    {
-        g_triapiGL1.ScreenToWorld(screen, world);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     g_engfuncs.Con_Printf("[%s] stop calling into triapi you dumb fuck\n", __func__);
 }
 
 static void GetMatrix(const int pname, float *matrix)
 {
-    if (!g_state.inFrame) // fixme
-    {
-        g_triapiGL1.GetMatrix(pname, matrix);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     switch (pname)
     {
@@ -327,11 +277,7 @@ static void LightAtPoint(float *pos, float *value)
 
 static void Color4fRendermode(float r, float g, float b, float a, int rendermode)
 {
-    if (!g_state.inFrame)
-    {
-        g_triapiGL1.Color4fRendermode(r, g, b, a, rendermode);
-        return;
-    }
+    GL3_ASSERT(g_state.inFrame);
 
     // no clue what this is, classic czero junk
     if (rendermode == kRenderTransAlpha)
@@ -421,7 +367,25 @@ void triapiInit()
     gl_fog = g_engfuncs.pfnGetCvarPointer("gl_fog");
 
     g_triapiGL1 = *g_engfuncs.pTriAPI;
+
+    // should hook these even outside RenderScene (FIXME: revisit)
+    s_triapiOutOfFrame = g_triapiGL1;
+    s_triapiOutOfFrame.Fog = Fog;
+    s_triapiOutOfFrame.BoxInPVS = BoxInPVS;
+    s_triapiOutOfFrame.LightAtPoint = LightAtPoint;
+    s_triapiOutOfFrame.FogParams = FogParams;
+
+    *g_engfuncs.pTriAPI = s_triapiOutOfFrame;
+}
+
+void triapiBeginRedirect()
+{
     *g_engfuncs.pTriAPI = g_triapiGL3;
+}
+
+void triapiEndRedirect()
+{
+    *g_engfuncs.pTriAPI = s_triapiOutOfFrame;
 }
 
 void triapiBegin()

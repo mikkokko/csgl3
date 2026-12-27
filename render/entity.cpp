@@ -95,7 +95,7 @@ void entityDrawViewmodel(int drawFlags)
     if (viewmodel->model && viewmodel->model->type == mod_studio)
     {
         // FIXME: no need to call these when not drawing??? shouldn't affect gl state at all
-        studioBeginModels(true);
+        studioBeginModels(StudioPass::Viewmodel);
 
         // FIXME: still missing stuff?
         viewmodel->curstate.frame = 0;
@@ -295,7 +295,7 @@ static const EntityHandlers s_handlers[] =
 
     // mod_studio
     {
-        []() { studioBeginModels(false); },
+        []() { studioBeginModels(StudioPass::Translucent); },
         [](cl_entity_t *entity, float blend) { studioProxyDrawEntity(STUDIO_RENDER | STUDIO_EVENTS, entity, blend); },
         studioEndModels
     }
@@ -332,9 +332,12 @@ void entityDrawTranslucentEntities(const Vector3 &viewOrigin, const Vector3 &vie
             handler->begin();
         }
 
-        // fog update
-        int rendermode = entity->curstate.rendermode;
-        renderFogEnable(rendermode != kRenderGlow && rendermode != kRenderTransAdd);
+        // fog update (sprites use immediateFogEnable)
+        if (entity->model->type != mod_sprite)
+        {
+            int rendermode = entity->curstate.rendermode;
+            renderFogEnable(rendermode != kRenderGlow && rendermode != kRenderTransAdd);
+        }
 
         handler->draw(entity, blend);
     }
@@ -372,7 +375,7 @@ void entityDrawSolidEntities()
     const Bucket &studios = s_buckets[BucketStudioSolid];
     if (studios.count)
     {
-        studioBeginModels(false);
+        studioBeginModels(StudioPass::Solid);
 
         for (int i = 0; i < studios.count; i++)
         {

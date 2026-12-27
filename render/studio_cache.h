@@ -28,17 +28,12 @@ struct StudioBodypart
 struct StudioVertex
 {
     Vector3 position;
-    Vector2 texCoord;
+    int16_t texCoord[2]; // in pixels
 
-    // store the bone as a float so we don't have to use glVertexAttribIPointer
-    float bone;
+    // not normalized in shader
+    int8_t normalAndBone[4];
 
-    // pack normals to 24 bits... GL_INT_2_10_10_10_REV not available
-    // and this is generally enough resolution (valve studiomdl quantizes
-    // to 2 degrees of accuracy, int8 component should have around 0.6)
-    int8_t normal[4];
-
-    // only used for glowshell
+    // not normalized, only used for glowshell
     int8_t smoothNormal[4];
 };
 

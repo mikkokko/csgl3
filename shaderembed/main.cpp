@@ -68,19 +68,6 @@ static std::string pretty_name(const char *path)
     return result;
 }
 
-static std::string pretty_name_120(const char *path)
-{
-    std::string result = file_name(path);
-
-    auto pos = result.rfind('.');
-    if (pos == std::string::npos)
-    {
-        return result + "_120";
-    }
-
-    return result.substr(0, pos) + "_120_" + result.substr(pos + 1);
-}
-
 static void write_shader_source(std::ostream &out, const std::string &symbol, const std::string &source)
 {
     std::string delim = "GLSL";
@@ -98,9 +85,9 @@ struct shader_data
 {
     std::string file_name; // lightmapped.frag
     std::string symbol; // lightmapped_frag
-    std::string symbol120; // lightmapped_120_frag
+    std::string symbolFlat; // lightmapped_frag_flat
     std::string source; // glsl 1.40 source
-    std::string source120; // glsl 1.20 source
+    std::string sourceFlat; // glsl 1.40 with plain uniforms
     shader_reflection reflection;
 };
 
@@ -132,11 +119,11 @@ int main(int argc, char **argv)
         shader_data shader;
         shader.file_name = file_name(path);
         shader.symbol = pretty_name(path);
-        shader.symbol120 = pretty_name_120(path);
+        shader.symbolFlat = shader.symbol + "_flat";
 
         bool is_vertex = ends_with(shader.file_name, ".vert");
 
-        if (!process_shader(path, is_vertex, shader.symbol, raw, shader.source, shader.source120, shader.reflection))
+        if (!process_shader(path, is_vertex, shader.symbol, raw, shader.source, shader.sourceFlat, shader.reflection))
         {
             return 1;
         }
@@ -151,7 +138,7 @@ int main(int argc, char **argv)
     for (const shader_data &shader : shaders)
     {
         write_shader_source(std::cout, shader.symbol, shader.source);
-        write_shader_source(std::cout, shader.symbol120, shader.source120);
+        write_shader_source(std::cout, shader.symbolFlat, shader.sourceFlat);
     }
 
     std::cout << "\nstatic const ShaderData s_shaderData[] =\n{\n";
@@ -159,7 +146,7 @@ int main(int argc, char **argv)
     {
         std::cout << "{\"" << shader.file_name << "\","
                   << "s_" << shader.symbol << ",sizeof(s_" << shader.symbol << ")-1,"
-                  << "s_" << shader.symbol120 << ",sizeof(s_" << shader.symbol120 << ")-1,";
+                  << "s_" << shader.symbolFlat << ",sizeof(s_" << shader.symbolFlat << ")-1,";
 
         if (shader.reflection.attrib_count)
         {

@@ -9,7 +9,6 @@ enum class UniformBlock
 {
     Frame,
     Fog,
-    Bone,
     Model,
     Texture,
     Count
@@ -27,6 +26,7 @@ enum class UboType
     Vec2,
     Vec3,
     Vec4,
+    Uvec4,
     Mat4,
     Mat3x4,
 };

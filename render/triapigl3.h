@@ -12,6 +12,9 @@ extern const triangleapi_t g_triapiGL3;
 
 void triapiInit();
 
+void triapiBeginRedirect();
+void triapiEndRedirect();
+
 void triapiBegin();
 void triapiEnd();
 

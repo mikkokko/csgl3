@@ -7,12 +7,21 @@ namespace Render
 struct StudioCache;
 struct StudioContext;
 
+// FIXME: get rid of this...
+enum class StudioPass
+{
+	Solid,
+	Translucent,
+	Viewmodel
+};
+
 extern const VertexFormat g_studioVertexFormat;
 
 void studioRenderInit();
 
-void studioBeginModels(bool viewmodel);
+void studioBeginModels(StudioPass pass);
 void studioEndModels();
+void studioSetGlowShellTexture(GLuint texture);
 
 void studioSetupModel(StudioContext &context, int bodypart, mstudiobodyparts_t **ppbodypart, mstudiomodel_t **ppsubmodel);
 void studioEntityLight(StudioContext &context);

@@ -20,8 +20,8 @@ layout(std140, binding = 0) uniform FrameConstants
     vec4 dlights[4]; // x,y,z,1/radius^2
     vec4 dlightColors[3]; // r,g,b
 
-    // accessed with lightstyles[i].x
-    vec4 lightstyles[MAX_LIGHTSTYLES];
+    // tightly packed!!! 8 bits per style
+    uvec4 lightstylesPacked[4];
 };
 
 #define cameraRight cameraRightAndClientTime.xyz

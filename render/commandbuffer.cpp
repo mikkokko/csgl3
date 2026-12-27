@@ -9,7 +9,7 @@ namespace Render
 constexpr int InitialBufferCapacity = 16834;
 
 // FIXME: this fucking sucks
-static_assert(MaxUniformBlocks == 5, "CmdBindUniformBuffer<n> out of date");
+static_assert(MaxUniformBlocks == 4, "CmdBindUniformBuffer<n> out of date");
 
 enum Command
 {
@@ -19,10 +19,10 @@ enum Command
     CmdBindUniformBuffer1,
     CmdBindUniformBuffer2,
     CmdBindUniformBuffer3,
-    CmdBindUniformBuffer4,
 
     CmdBindTexture2D,
     CmdBindTextureCubeMap,
+    CmdBindTextureBuffer,
     CmdBlendFunc,
     CmdDepthFunc,
     CmdDepthMask,
@@ -45,7 +45,44 @@ enum Command
     CmdCount
 };
 
-ShadowState g_shadowState;
+constexpr unsigned MaxTextureUnits = 4;
+
+struct UniformSlot
+{
+    GLuint buffer;
+    int offset;
+    int size;
+};
+
+// shadowing state to reduce command buffer sizes, overhead is negligible
+struct ShadowState
+{
+    GLboolean blendEnable{ GL_FALSE };
+    GLenum blendSrc{};
+    GLenum blendDst{};
+
+    GLboolean depthTest{ GL_TRUE };
+    GLenum depthFunc{};
+    GLboolean depthMask{ GL_TRUE };
+
+    GLboolean cullFace{ GL_TRUE };
+
+    GLuint vertexBuffer{};
+    GLuint indexBuffer{};
+    VertexFormat vertexFormat{};
+    int baseVertex{};
+
+    GLuint textureUnit{ ~0u };
+    GLuint texture2Ds[MaxTextureUnits]{};
+    GLuint textureCubeMaps[MaxTextureUnits]{};
+    GLuint textureBuffers[MaxTextureUnits]{};
+
+    ShaderHandle shader{};
+
+    UniformSlot uniformSlots[MaxUniformBlocks]{};
+};
+
+static ShadowState s_shadowState;
 
 struct FlatUboBinding
 {
@@ -97,7 +134,7 @@ void commandRecord()
 #endif
 
     // state reset
-    g_shadowState = ShadowState{};
+    s_shadowState = ShadowState{};
 }
 
 template<class To, class From>
@@ -136,6 +173,39 @@ static T ReadWord()
     return BitCast<T>(value32);
 }
 
+template<typename T>
+static void WriteUint64(const T &value)
+{
+    static_assert(sizeof(T) == 8, "bruh");
+
+    struct Words
+    {
+        uint32_t lo;
+        uint32_t hi;
+    };
+
+    Words words = BitCast<Words>(value);
+    WriteWord(words.lo);
+    WriteWord(words.hi);
+}
+
+template<typename T>
+static T ReadUint64()
+{
+    static_assert(sizeof(T) == 8, "bruh");
+
+    struct Words
+    {
+        uint32_t lo;
+        uint32_t hi;
+    };
+
+    Words words;
+    words.lo = ReadWord<uint32_t>();
+    words.hi = ReadWord<uint32_t>();
+    return BitCast<T>(words);
+}
+
 static bool IsFinished()
 {
     GL3_ASSERT(s_readOffset <= s_size);
@@ -164,6 +234,9 @@ static void SetUniform(GLint location, const UboMember &member, const uint8_t *b
     case UboType::Vec4:
         glUniform4fv(location, count, static_cast<const GLfloat *>(ptr));
         break;
+    case UboType::Uvec4:
+        glUniform4uiv(location, count, static_cast<const GLuint*>(ptr));
+        break;
     case UboType::Mat4:
         glUniformMatrix4fv(location, count, GL_FALSE, static_cast<const GLfloat *>(ptr));
         break;
@@ -186,6 +259,7 @@ static int UboTypeSize(UboType type)
     case UboType::Vec3:
         return 12;
     case UboType::Vec4:
+    case UboType::Uvec4:
         return 16;
     case UboType::Mat4:
         return 64;
@@ -278,7 +352,6 @@ void commandExecute()
         case CmdBindUniformBuffer1:
         case CmdBindUniformBuffer2:
         case CmdBindUniformBuffer3:
-        case CmdBindUniformBuffer4:
         {
             int binding = cmd - CmdBindUniformBuffer0;
             //GLenum target = ReadWord<GLenum>();
@@ -317,6 +390,13 @@ void commandExecute()
         {
             GLuint texture = ReadWord<GLuint>();
             glBindTexture(GL_TEXTURE_CUBE_MAP, texture);
+        }
+        break;
+
+        case CmdBindTextureBuffer:
+        {
+            GLuint texture = ReadWord<GLuint>();
+            glBindTexture(GL_TEXTURE_BUFFER, texture);
         }
         break;
 
@@ -399,24 +479,25 @@ void commandExecute()
             int i;
 
             GLuint buffer = ReadWord<GLuint>();
-            const VertexFormat *format = ReadWord<const VertexFormat *>();
+            VertexFormat format = ReadUint64<VertexFormat>();
             int baseVertex = GLAD_GL_ARB_draw_elements_base_vertex ? 0 : ReadWord<int>();
 
-            Span<const VertexAttrib> vertexAttribs = format->attribs;
-            int vertexStride = format->stride;
+            int vertexStride = format.stride;
             int baseOffset = baseVertex * vertexStride;
 
             glBindBuffer(GL_ARRAY_BUFFER, buffer);
 
-            for (i = 0; i < vertexAttribs.size(); i++)
+            GL3_ASSERT(format.attribCount <= MaxVertexAttribs);
+
+            for (i = 0; i < format.attribCount; i++)
             {
-                const VertexAttrib &attrib = vertexAttribs[i];
+                VertexAttrib attrib = format.attribs[i];
+                const VertexAttribTypeInfo &info = GetVertexAttribTypeInfo(attrib.type);
+                int attribOffset = attrib.offset * 4;
 
                 glEnableVertexAttribArray(i);
-                glVertexAttribPointer(i, attrib.size, attrib.type, attrib.normalized, vertexStride, reinterpret_cast<void *>(static_cast<intptr_t>(baseOffset + attrib.offset)));
+                glVertexAttribPointer(i, info.size, info.type, info.normalized, vertexStride, reinterpret_cast<void *>(static_cast<intptr_t>(baseOffset + attribOffset)));
             }
-
-            GL3_ASSERT(i <= MaxVertexAttribs);
 
             for (; i < MaxVertexAttribs; i++)
             {
@@ -486,41 +567,31 @@ void commandExecute()
     s_readOffset = 0;
 }
 
-void commandSetUniformData(UniformBlock index, const void *data, int size)
+void commandBindUniformBuffer(UniformBlock index, GLuint buffer, int offset, int size)
 {
     GL3_ASSERT(s_recording);
     GL3_ASSERT(index < UniformBlock::Count);
     GL3_ASSERT(size > 0);
 
     int slotIndex = static_cast<int>(index);
-    UniformSlot &slot = g_shadowState.uniformSlots[slotIndex];
+    UniformSlot &slot = s_shadowState.uniformSlots[slotIndex];
 
-    bool shadowed = (size <= MaxShadowedUniformSize);
-    if (shadowed && slot.shadowSize >= size && !memcmp(slot.shadow, data, size))
+    if (slot.buffer == buffer && slot.offset == offset && slot.size == size)
     {
-        // same data is already bound
 #ifdef SCHIZO_DEBUG
         g_state.uniformBindSkipCount++;
 #endif
         return;
     }
 
-    BufferSpan span = dynamicUniformData(data, size);
-
-    if (shadowed)
-    {
-        slot.shadowSize = size;
-        memcpy(slot.shadow, data, size);
-    }
-    else
-    {
-        slot.shadowSize = 0;
-    }
+    slot.buffer = buffer;
+    slot.offset = offset;
+    slot.size = size;
 
     WriteWord(CmdBindUniformBuffer0 + slotIndex);
     //WriteWord(index);
-    WriteWord(span.buffer);
-    WriteWord(span.byteOffset);
+    WriteWord(buffer);
+    WriteWord(offset);
     WriteWord(size);
 }
 
@@ -529,47 +600,56 @@ void commandBindTexture(GLuint unit, GLenum target, GLuint texture)
     GL3_ASSERT(s_recording);
     GL3_ASSERT(unit < MaxTextureUnits);
 
-    if (g_shadowState.textureUnit != unit)
-    {
-        g_shadowState.textureUnit = unit;
-        WriteWord(CmdActiveTexture);
-        WriteWord(unit);
-    }
+    GLuint *slot = nullptr;
+    Command cmd = CmdCount;
 
     switch (target)
     {
     case GL_TEXTURE_2D:
-        if (g_shadowState.texture2Ds[unit] != texture)
-        {
-            g_shadowState.texture2Ds[unit] = texture;
-            WriteWord(CmdBindTexture2D);
-            WriteWord(texture);
-        }
+        slot = &s_shadowState.texture2Ds[unit];
+        cmd = CmdBindTexture2D;
         break;
 
     case GL_TEXTURE_CUBE_MAP:
-        if (g_shadowState.textureCubeMaps[unit] != texture)
-        {
-            g_shadowState.textureCubeMaps[unit] = texture;
-            WriteWord(CmdBindTextureCubeMap);
-            WriteWord(texture);
-        }
+        slot = &s_shadowState.textureCubeMaps[unit];
+        cmd = CmdBindTextureCubeMap;
+        break;
+
+    case GL_TEXTURE_BUFFER:
+        slot = &s_shadowState.textureBuffers[unit];
+        cmd = CmdBindTextureBuffer;
         break;
 
     default:
         GL3_ASSERT(false);
-        break;
+        return;
     }
+
+    if (*slot == texture)
+    {
+        return;
+    }
+
+    if (s_shadowState.textureUnit != unit)
+    {
+        s_shadowState.textureUnit = unit;
+        WriteWord(CmdActiveTexture);
+        WriteWord(unit);
+    }
+
+    *slot = texture;
+    WriteWord(cmd);
+    WriteWord(texture);
 }
 
 void commandBlendFunc(GLenum sfactor, GLenum dfactor)
 {
     GL3_ASSERT(s_recording);
 
-    if (g_shadowState.blendSrc != sfactor || g_shadowState.blendDst != dfactor)
+    if (s_shadowState.blendSrc != sfactor || s_shadowState.blendDst != dfactor)
     {
-        g_shadowState.blendSrc = sfactor;
-        g_shadowState.blendDst = dfactor;
+        s_shadowState.blendSrc = sfactor;
+        s_shadowState.blendDst = dfactor;
         WriteWord(CmdBlendFunc);
         WriteWord(sfactor);
         WriteWord(dfactor);
@@ -580,9 +660,9 @@ void commandDepthFunc(GLenum func)
 {
     GL3_ASSERT(s_recording);
 
-    if (g_shadowState.depthFunc != func)
+    if (s_shadowState.depthFunc != func)
     {
-        g_shadowState.depthFunc = func;
+        s_shadowState.depthFunc = func;
         WriteWord(CmdDepthFunc);
         WriteWord(func);
     }
@@ -592,9 +672,9 @@ void commandDepthMask(GLboolean flag)
 {
     GL3_ASSERT(s_recording);
 
-    if (g_shadowState.depthMask != flag)
+    if (s_shadowState.depthMask != flag)
     {
-        g_shadowState.depthMask = flag;
+        s_shadowState.depthMask = flag;
         WriteWord(CmdDepthMask);
         WriteWord((GLint)flag);
     }
@@ -604,9 +684,9 @@ void commandBlendEnable(GLboolean enable)
 {
     GL3_ASSERT(s_recording);
 
-    if (g_shadowState.blendEnable != enable)
+    if (s_shadowState.blendEnable != enable)
     {
-        g_shadowState.blendEnable = enable;
+        s_shadowState.blendEnable = enable;
         WriteWord(enable ? CmdBlendEnable : CmdBlendDisable);
     }
 }
@@ -615,9 +695,9 @@ void commandCullFace(GLboolean enable)
 {
     GL3_ASSERT(s_recording);
 
-    if (g_shadowState.cullFace != enable)
+    if (s_shadowState.cullFace != enable)
     {
-        g_shadowState.cullFace = enable;
+        s_shadowState.cullFace = enable;
         WriteWord(enable ? CmdCullFaceEnable : CmdCullFaceDisable);
     }
 }
@@ -626,9 +706,9 @@ void commandDepthTest(GLboolean enable)
 {
     GL3_ASSERT(s_recording);
 
-    if (g_shadowState.depthTest != enable)
+    if (s_shadowState.depthTest != enable)
     {
-        g_shadowState.depthTest = enable;
+        s_shadowState.depthTest = enable;
         WriteWord(enable ? CmdDepthTestEnable : CmdDepthTestDisable);
     }
 }
@@ -638,7 +718,7 @@ void commandDrawElements(GLenum mode, GLsizei count, GLenum type, GLsizei offset
     GL3_ASSERT(s_recording);
     GL3_ASSERT(mode == GL_TRIANGLES);
     GL3_ASSERT(type == GL_UNSIGNED_SHORT);
-    GL3_ASSERT(g_shadowState.baseVertex >= 0);
+    GL3_ASSERT(s_shadowState.baseVertex >= 0);
 
     WriteWord(CmdDrawElementsBaseVertex);
     //WriteWord(mode);
@@ -649,7 +729,7 @@ void commandDrawElements(GLenum mode, GLsizei count, GLenum type, GLsizei offset
     if (GLAD_GL_ARB_draw_elements_base_vertex)
     {
         // base vertex gets specified with the draw call
-        WriteWord(g_shadowState.baseVertex);
+        WriteWord(s_shadowState.baseVertex);
     }
 }
 
@@ -667,9 +747,9 @@ void commandUseProgram(ShaderHandle shader)
     GL3_ASSERT(s_recording);
     GL3_ASSERT(shader);
 
-    if (g_shadowState.shader != shader)
+    if (s_shadowState.shader != shader)
     {
-        g_shadowState.shader = shader;
+        s_shadowState.shader = shader;
         WriteWord(CmdUseProgram);
         WriteWord(static_cast<uint32_t>(shader));
     }
@@ -677,41 +757,41 @@ void commandUseProgram(ShaderHandle shader)
 
 void commandBindIndexBuffer(GLuint buffer)
 {
-    if (g_shadowState.indexBuffer != buffer)
+    if (s_shadowState.indexBuffer != buffer)
     {
-        g_shadowState.indexBuffer = buffer;
+        s_shadowState.indexBuffer = buffer;
         WriteWord(CmdBindIndexBuffer);
         WriteWord(buffer);
     }
 }
 
-void commandBindVertexBuffer(GLuint buffer, const VertexFormat &format, int baseVertex)
+void commandBindVertexBuffer(GLuint buffer, VertexFormat format, int baseVertex)
 {
     if (GLAD_GL_ARB_draw_elements_base_vertex)
     {
-        if (g_shadowState.vertexBuffer != buffer || g_shadowState.vertexFormat != &format)
+        if (s_shadowState.vertexBuffer != buffer || s_shadowState.vertexFormat != format)
         {
-            g_shadowState.vertexBuffer = buffer;
-            g_shadowState.vertexFormat = &format;
+            s_shadowState.vertexBuffer = buffer;
+            s_shadowState.vertexFormat = format;
             WriteWord(CmdBindVertexBuffer);
             WriteWord(buffer);
-            WriteWord(&format);
+            WriteUint64(format);
         }
 
-        g_shadowState.baseVertex = baseVertex;
+        s_shadowState.baseVertex = baseVertex;
     }
     else
     {
-        if (g_shadowState.vertexBuffer != buffer
-            || g_shadowState.vertexFormat != &format
-            || g_shadowState.baseVertex != baseVertex)
+        if (s_shadowState.vertexBuffer != buffer
+            || s_shadowState.vertexFormat != format
+            || s_shadowState.baseVertex != baseVertex)
         {
-            g_shadowState.vertexBuffer = buffer;
-            g_shadowState.vertexFormat = &format;
-            g_shadowState.baseVertex = baseVertex;
+            s_shadowState.vertexBuffer = buffer;
+            s_shadowState.vertexFormat = format;
+            s_shadowState.baseVertex = baseVertex;
             WriteWord(CmdBindVertexBuffer);
             WriteWord(buffer);
-            WriteWord(&format);
+            WriteUint64(format);
             WriteWord(baseVertex);
         }
     }

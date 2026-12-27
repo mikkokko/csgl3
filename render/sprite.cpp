@@ -182,24 +182,28 @@ static void SetRendermode(int rendermode)
         immediateBlendFunc(GL_ONE, GL_ONE);
         immediateDepthTest(GL_TRUE);
         immediateDepthMask(GL_FALSE);
+        immediateFogEnable(false);
         break;
 
     case kRenderGlow:
         immediateBlendFunc(GL_ONE, GL_ONE);
         immediateDepthTest(GL_FALSE);
         immediateDepthMask(GL_FALSE);
+        immediateFogEnable(false);
         break;
 
     case kRenderTransAlpha:
         immediateBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         immediateDepthTest(GL_TRUE);
         immediateDepthMask(GL_FALSE);
+        immediateFogEnable(true);
         break;
 
     default:
         immediateBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         immediateDepthTest(GL_TRUE);
         immediateDepthMask(GL_TRUE);
+        immediateFogEnable(true);
         break;
     }
 }

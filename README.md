@@ -3,10 +3,8 @@
 
 ## Requirements
 
-* OpenGL 2.1 or later on SM3 capable hardware*
+* OpenGL 3.1 or later
 * Any Steam version of the game on either Windows or Linux
-
-<sub>*OpenGL 3.x capable hardware required for a sane experience</sub>
 
 ## Missing features
 

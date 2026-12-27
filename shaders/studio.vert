@@ -2,38 +2,34 @@
 
 layout(location = 0) in vec3 a_position;
 layout(location = 1) in vec2 a_texCoord;
-layout(location = 2) in float a_bone;
-layout(location = 3) in vec3 a_normal;
+layout(location = 2) in vec4 a_normalAndBone;
 #if defined(GLOWSHELL)
-layout(location = 4) in vec3 a_smoothNormal;
+layout(location = 3) in vec3 a_smoothNormal;
 #endif
 
 // per studio model, must match c++ code
-layout(std140, binding = 3) uniform ModelConstants
+layout(std140, binding = 2) uniform ModelConstants
 {
-    vec4 renderColor;
-    vec4 renderColorLinear; // only used by the elight path
-    vec4 lightDir;
-    vec4 ambientAndShadeLight; // x = ambientlight, y = shadelight
-    vec4 chromeOriginAndShellScale; // chrome origin (xyz) and glowshell scale (w)
+    vec4 renderColor; // linear when HAS_ELIGHTS is defined
+    vec4 lightDirAndAmbient;
+    vec4 chromeOriginAndShade; // w is shell scale for glowshell, shadelight otherwise
+    bool viewmodel;
+    bool additive;
+    int boneTexelBase;
+    mat3x4 modelMatrix;
 
     // room for 4 lights, but only 3 used
     vec4 elights[3]; // x,y,z
     vec4 elightColors[3]; // r,g,b
-
-    // boolean constants...
-    bool viewmodel;
-    bool additive;
 };
 
-layout(std140, binding = 2) uniform BoneConstants
-{
-    mat3x4 bones[MAX_SHADER_BONES];
-};
+#if !defined(SINGLE_BONE)
+// use lightmap slot
+layout(binding = 1) uniform samplerBuffer u_bones;
+#endif
 
-layout(std140, binding = 4) uniform TextureConstants
+layout(std140, binding = 3) uniform TextureConstants
 {
-    // only used for glowshell
     vec2 uvScale;
 
     // not used for glowshell
@@ -52,10 +48,10 @@ layout(std140, binding = 4) uniform TextureConstants
 #endif
 
 // awful packing
-#define ambientLight ambientAndShadeLight.x
-#define shadeLight ambientAndShadeLight.y
-#define chromeOrigin chromeOriginAndShellScale.xyz
-#define shellScale chromeOriginAndShellScale.w
+#define ambientLight lightDirAndAmbient.w
+#define shadeLight chromeOriginAndShade.w
+#define chromeOrigin chromeOriginAndShade.xyz
+#define shellScale chromeOriginAndShade.w
 
 out vec2 f_texCoord;
 out float f_fogFactor;
@@ -138,7 +134,7 @@ vec4 ComputeColor(vec3 position, vec3 normal)
         else
         {
             // assumes that k_lambert >= 1.0
-            float NdotL = dot(normal, lightDir.xyz);
+            float NdotL = dot(normal, lightDirAndAmbient.xyz);
             diffuse = (1.0 - NdotL) * (1.0 / k_lambert);
             diffuse = min(diffuse, 1.0);
         }
@@ -146,7 +142,7 @@ vec4 ComputeColor(vec3 position, vec3 normal)
         diffuse = ambientLight + (shadeLight * diffuse);
 
 #if defined(HAS_ELIGHTS)
-        vec3 linear = renderColorLinear.rgb * ApplyBrightnessLinear(diffuse);
+        vec3 linear = renderColor.rgb * ApplyBrightnessLinear(diffuse);
         linear += AddElights(position, normal);
         vec3 color = pow(min(linear, vec3(1.0)), vec3(1.0 / k_gamma));
 #else
@@ -165,27 +161,28 @@ vec4 ComputeColor(vec3 position, vec3 normal)
 
 void main()
 {
-    mat3x4 bone = bones[int(a_bone)];
-	mat3x3 boneRot = mat3(bone);
+#if defined(SINGLE_BONE)
+    mat3x4 bone = modelMatrix;
+#else
+    int base = boneTexelBase + 3 * int(a_normalAndBone.w);
+    mat3x4 bone = mat3x4(
+        texelFetch(u_bones, base),
+        texelFetch(u_bones, base + 1),
+        texelFetch(u_bones, base + 2));
+#endif
+    mat3x3 boneRot = mat3(bone);
 
     vec3 position = vec4(a_position, 1.0) * bone;
-    vec3 normal = normalize(a_normal * boneRot);
-
-    f_texCoord = chrome ? ChromeTexCoords(bone, normal) : a_texCoord;
-
-	// glowshell bullshit
-#if defined(GLOWSHELL)
-	// apply the texcoord scale kludge
-	f_texCoord *= uvScale;
-
-	// woah, shell effect
-	// FIXME: normalize this without NaNs???
-	position += normalize(a_smoothNormal * boneRot) * shellScale;
-#endif
+    vec3 normal = normalize(a_normalAndBone.xyz * boneRot);
 
 #if defined(GLOWSHELL)
+    f_texCoord = ChromeTexCoords(bone, normal) * uvScale;
+
+    // FIXME: normalize this without NaNs???
+    position += normalize(a_smoothNormal * boneRot) * shellScale;
     f_color = renderColor;
 #else
+    f_texCoord = chrome ? ChromeTexCoords(bone, normal) : a_texCoord * uvScale;
     f_color = ComputeColor(position, normal);
 #endif
 

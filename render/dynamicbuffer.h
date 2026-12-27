@@ -13,6 +13,20 @@ struct BufferSpanT
 
 using BufferSpan = BufferSpanT<void>;
 
+struct UniformSpan
+{
+    GLuint buffer;
+    int byteOffset;
+    int size;
+};
+
+struct TexelSpan
+{
+    GLuint texture;
+    int texelOffset;
+    void* data;
+};
+
 // used when the implementation doesn't support constant buffers,
 // the constant data gets copied to corresponding registers from here
 extern uint8_t g_flatUboData[];
@@ -27,8 +41,11 @@ void dynamicVertexDataEnd(int actualVertexCount, int vertexSize);
 BufferSpan dynamicIndexDataBegin(int maxIndexCount, int indexSize);
 void dynamicIndexDataEnd(int actualIndexCount, int indexSize);
 
-// this can cause redundant copying, but is easier to use
-BufferSpan dynamicUniformData(const void *data, int size);
+// texels are RGBA32F for now
+TexelSpan dynamicTextureData(int texelCount);
+
+// shadows last uploaded uniform data per block so identical uploads reuse the same range
+UniformSpan dynamicUniformData(UniformBlock block, const void *data, int size);
 
 template<typename VertexType>
 BufferSpanT<VertexType> dynamicVertexDataBegin(int maxVertexCount)

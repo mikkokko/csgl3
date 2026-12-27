@@ -37,8 +37,8 @@ struct ShaderData
     const void *data140;
     int size140;
 
-    const void *data120;
-    int size120;
+    const void *dataFlat;
+    int sizeFlat;
 
     const ShaderBinding *attribs;
     int attribCount;
@@ -245,22 +245,10 @@ static std::string GenerateVariantSource(const std::string &baseSource, Span<con
     std::string source;
     source.reserve(baseSource.size() + 256);
 
-#ifdef SHADER_RELOAD
-    // loading our glsl 4.20-oid shaders directly
     source.append("#version 140\n");
+#ifdef SHADER_RELOAD
     source.append("#extension GL_ARB_explicit_attrib_location : require\n");
     source.append("#extension GL_ARB_shading_language_420pack : require\n");
-#else
-    // if ubos are not available, we need to use the glsl 1.20
-    // shaders that have them converted to plain uniforms
-    if (!GLAD_GL_ARB_uniform_buffer_object)
-    {
-        source.append("#version 120\n");
-    }
-    else
-    {
-        source.append("#version 140\n");
-    }
 #endif
 
     AddMacro(source, baseSource, "V_BRIGHTNESS", s_state.brightness);
@@ -534,8 +522,8 @@ void shaderUpdate(bool forceRecompile)
         }
         else
         {
-            baseVert.assign(reinterpret_cast<const char *>(vertData.data120), vertData.size120);
-            baseFrag.assign(reinterpret_cast<const char *>(fragData.data120), fragData.size120);
+            baseVert.assign(reinterpret_cast<const char *>(vertData.dataFlat), vertData.sizeFlat);
+            baseFrag.assign(reinterpret_cast<const char *>(fragData.dataFlat), fragData.sizeFlat);
         }
 
         for (int v = 0; v < variantCount; v++)

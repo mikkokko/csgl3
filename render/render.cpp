@@ -28,6 +28,9 @@
 extern "C" void HUD_DrawNormalTriangles();
 extern "C" void HUD_DrawTransparentTriangles();
 
+// temp garbage
+bool GLAD_GL_ARB_uniform_buffer_object = true;
+
 namespace Render
 {
 
@@ -62,8 +65,8 @@ struct FrameConstants
     float dlights[4][MAX_SHADER_LIGHTS]; // x,y,z,1/radius^2
     float dlightColors[3][MAX_SHADER_LIGHTS]; // r,g,b
 
-    // accessed with lightstyles[i].x
-    Vector4 lightstyles[MAX_LIGHTSTYLES];
+    // tightly packed!!! 8 bits per style
+    uint32_t lightstylesPacked[16];
 };
 
 // must match the shader
@@ -187,6 +190,7 @@ static void RestoreState()
     {
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, 0);
+        //glBindTexture(GL_TEXTURE_BUFFER, 0); // not needed
         glActiveTexture(GL_TEXTURE0);
     }
 #endif
@@ -256,9 +260,9 @@ void Initialize(struct engine_studio_api_s *studio, r_studio_interface_s **pinte
         platformError("Could not load OpenGL functions");
     }
 
-    if (!GLAD_GL_VERSION_2_1)
+    if (!GLAD_GL_VERSION_3_1)
     {
-        platformError("OpenGL 2.1 required, current context is %d.%d", GLVersion.major, GLVersion.minor);
+        platformError("OpenGL 3.1 required, current context is %d.%d", GLVersion.major, GLVersion.minor);
     }
 
     // see if we should disable some extensions
@@ -480,11 +484,14 @@ static int UpdateFrameConstants(const Matrix4 &vmViewProjectionMatrix)
 
     frameConstants.cameraRightAndClientTime = { g_state.viewRight, g_engfuncs.GetClientTime() };
 
-    static_assert(sizeof(frameConstants.lightstyles) == sizeof(g_lightstyles) * 4, "wtf");
+    // FIXME: zero init maybe...
+    static_assert(sizeof(frameConstants.lightstylesPacked) == MAX_LIGHTSTYLES, "bruh");
+    memset(frameConstants.lightstylesPacked, 0, sizeof(frameConstants.lightstylesPacked));
+
     for (int i = 0; i < MAX_LIGHTSTYLES; i++)
     {
-        float value = g_lightstyles[i];
-        frameConstants.lightstyles[i] = { value, 0, 0, 0 };
+        uint32_t v = static_cast<uint32_t>(g_lightstyles[i] * 118.0f + 0.5f);
+        frameConstants.lightstylesPacked[i >> 2] |= (v & 255u) << ((i & 3) << 3);
     }
 
     int numLights = 0;
@@ -549,6 +556,11 @@ void renderFogEnable(bool enable, bool forceUpdate)
 
     const FogConstants &constants = s_fogConstants[enable];
     commandSetUniformData(UniformBlock::Fog, &constants, sizeof(constants));
+}
+
+bool renderIsFogEnabled()
+{
+    return s_fogConstantsEnabled;
 }
 
 static float WaterFogDensity(float linearEnd)
@@ -750,6 +762,7 @@ void RenderScene(const Params &params)
 
     g_state.inFrame = true;
     g_state.frameCount++;
+    triapiBeginRedirect();
 
     // clear engine errors
     GL_ERRORS_QUIET();
@@ -809,6 +822,7 @@ void RenderScene(const Params &params)
     // back to fixed function
     RestoreState();
 
+    triapiEndRedirect();
     g_state.inFrame = false;
 }
 

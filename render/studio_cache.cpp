@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "studio_cache.h"
+#include "studio_buffer.h"
 #include "studio_misc.h"
 #include <meshoptimizer.h>
 #include "memory.h"
@@ -92,6 +93,7 @@ struct BuildMesh : StudioSubMesh
     BoneSet bones;
     int vertexStart;
     int vertexCount;
+    int indexStart;
 };
 
 struct BuildBuffer
@@ -104,9 +106,6 @@ struct BuildBuffer
 
     BuildMesh *meshes;
     int meshCount;
-
-    // current base vertex, only increment when we actually have to
-    int baseVertex;
 };
 
 struct BoneRemap
@@ -136,9 +135,6 @@ struct MeshData
 
     // computed by us per submodel
     Vector3 *smoothNormals;
-
-    // per mesh
-    Vector2 texCoordScale;
 };
 
 struct BuildSubModel
@@ -271,16 +267,16 @@ static void SortTriangleSoup(Triangle *soup, int triangleCount, const byte *vert
     std::sort(soup, soup + triangleCount, compare);
 }
 
-static void PackNormal(int8_t (&dest)[4], const Vector3 &source)
+static void PackNormal(int8_t (&dest)[4], const Vector3 &source, int8_t bone)
 {
     GL3_ASSERT(source.x >= -1 && source.x <= 1);
     GL3_ASSERT(source.y >= -1 && source.y <= 1);
     GL3_ASSERT(source.z >= -1 && source.z <= 1);
 
-    dest[0] = (int8_t)Lerp(INT8_MIN, INT8_MAX, 0.5f + (source.x * 0.5f));
-    dest[1] = (int8_t)Lerp(INT8_MIN, INT8_MAX, 0.5f + (source.y * 0.5f));
-    dest[2] = (int8_t)Lerp(INT8_MIN, INT8_MAX, 0.5f + (source.z * 0.5f));
-    dest[3] = 0;
+    dest[0] = static_cast<int8_t>(meshopt_quantizeSnorm(source.x, 8));
+    dest[1] = static_cast<int8_t>(meshopt_quantizeSnorm(source.y, 8));
+    dest[2] = static_cast<int8_t>(meshopt_quantizeSnorm(source.z, 8));
+    dest[3] = bone;
 }
 
 // running meshoptimizer afterwards is quite important now that we're raping the meshes for processing
@@ -351,14 +347,10 @@ static void AppendBuildMesh(
         StudioVertex vert{};
 
         vert.position = data.positions[trivert.position];
-        PackNormal(vert.normal, data.normals[trivert.normal]);
-        PackNormal(vert.smoothNormal, data.smoothNormals[trivert.position]);
-
-        vert.texCoord.x = data.texCoordScale.x * trivert.s;
-        vert.texCoord.y = data.texCoordScale.y * trivert.t;
-
-        uint8_t bone = data.vertinfo[trivert.position];
-        vert.bone = bone;
+        vert.texCoord[0] = trivert.s;
+        vert.texCoord[1] = trivert.t;
+        PackNormal(vert.normalAndBone, data.normals[trivert.normal], data.vertinfo[trivert.position]);
+        PackNormal(vert.smoothNormal, data.smoothNormals[trivert.position], 0);
 
         build.vertices[build.vertexCount++] = vert;
     }
@@ -380,28 +372,19 @@ static void AppendBuildMesh(
     // update vertex count to deduped value
     build.vertexCount = vertexStart + uniqueVertexCount;
 
-    if (build.vertexCount - build.baseVertex > maxVertexCount)
-    {
-        // this mesh won't fit at the current one
-        build.baseVertex = vertexStart;
-    }
-
-    // append indices remapped onto baseVertex
-    int delta = vertexStart - build.baseVertex;
-
+    // FIXME: OptimizeMesh here directly??
     for (int i = 0; i < soupSize; i++)
     {
-        build.indices[build.indexCount++] = static_cast<GLushort>(indices[i] + delta);
+        build.indices[build.indexCount++] = static_cast<GLushort>(indices[i]);
     }
 
     BuildMesh &dest = build.meshes[build.meshCount++];
     dest.skinref = skinref;
-    dest.indexOffsetInBytes = static_cast<unsigned>(indexStart * sizeof(GLushort));
-    dest.indexCount = static_cast<unsigned>(build.indexCount - indexStart);
-    dest.baseVertex = static_cast<unsigned>(build.baseVertex);
+    dest.indexCount = static_cast<unsigned>(soupSize);
     dest.bones = bones;
     dest.vertexStart = vertexStart;
     dest.vertexCount = uniqueVertexCount;
+    dest.indexStart = indexStart;
 }
 
 // splits meshes if they use too many bones
@@ -560,8 +543,8 @@ static void AssignBonePalettes(StudioCache *cache, BuildBuffer &build, int maxBo
 
         for (int j = begin; j < end; j++)
         {
-            float &bone = build.vertices[j].bone;
-            bone = boneRemap.bones[static_cast<int>(bone)];
+            int8_t &bone = build.vertices[j].normalAndBone[3];
+            bone = boneRemap.bones[bone];
         }
     }
 }
@@ -615,6 +598,54 @@ static Vector3 *ComputeSmoothNormals(TempMemoryScope &temp, studiohdr_t *header,
     return smoothNormals;
 }
 
+static void UploadStudioModel(StudioCache *cache, BuildBuffer &build)
+{
+    StudioVertexAllocation vertices = studioVertexUpload(build.vertices, build.vertexCount);
+
+    // fixup indices...
+    int maxVertexCount = UINT16_MAX + 1;
+    int baseVertex = vertices.baseVertex;
+
+    for (int i = 0; i < build.meshCount; i++)
+    {
+        BuildMesh &mesh = build.meshes[i];
+
+        // avoid incrementing the base vertex by any means necessary
+        int firstVertex = vertices.firstVertex + mesh.vertexStart;
+        if (firstVertex + mesh.vertexCount - baseVertex > maxVertexCount)
+        {
+            baseVertex = firstVertex;
+        }
+
+        int delta = firstVertex - baseVertex;
+        GL3_ASSERT(delta >= 0 && delta + mesh.vertexCount <= maxVertexCount);
+
+        if (delta)
+        {
+            int indexCount = mesh.indexCount;
+            GLushort *meshIndices = &build.indices[mesh.indexStart];
+
+            for (int j = 0; j < indexCount; j++)
+            {
+                meshIndices[j] += static_cast<GLushort>(delta);
+            }
+        }
+
+        mesh.baseVertex = baseVertex;
+    }
+
+    StudioIndexAllocation indices = studioIndexUpload(build.indices, build.indexCount);
+
+    for (int i = 0; i < build.meshCount; i++)
+    {
+        BuildMesh &mesh = build.meshes[i];
+        mesh.indexOffsetInBytes = indices.byteOffset + (mesh.indexStart * sizeof(GLushort));
+    }
+
+    cache->vertexBuffer = vertices.buffer;
+    cache->indexBuffer = indices.buffer;
+}
+
 static void BuildStudioVertexBuffer(StudioCache *cache, model_t *model, studiohdr_t *header)
 {
     mstudiobodyparts_t *bodyparts = (mstudiobodyparts_t *)((byte *)header + header->bodypartindex);
@@ -630,13 +661,10 @@ static void BuildStudioVertexBuffer(StudioCache *cache, model_t *model, studiohd
     build.indices = temp.Alloc<GLushort>(3 * totalTriangles);
     build.meshes = temp.Alloc<BuildMesh>(totalTriangles); // way too big
 
-    studiohdr_t *textureheader = studioTextureHeader(model, header);
-    short *skins = (short *)((byte *)textureheader + textureheader->skinindex);
-    mstudiotexture_t *textures = (mstudiotexture_t *)((byte *)textureheader + textureheader->textureindex);
-
     cache->bodyparts = memoryStaticAlloc<StudioBodypart>(header->numbodyparts);
 
-    int maxBones = GLAD_GL_ARB_uniform_buffer_object ? MAXSTUDIOBONES : MAX_BONES_SM3;
+    // FIXME: we can remove bone palettes now!!!
+    int maxBones = MAXSTUDIOBONES;
 
     int subModelCount = 0;
     BuildSubModel *subModels = temp.Alloc<BuildSubModel>(totalSubModels);
@@ -669,14 +697,7 @@ static void BuildStudioVertexBuffer(StudioCache *cache, model_t *model, studiohd
             for (int k = 0; k < submodel->nummesh; k++)
             {
                 mstudiomesh_t *mesh = &meshes[k];
-                mstudiotexture_t *texture = &textures[skins[mesh->skinref]];
                 short *tricmds = (short *)((byte *)header + mesh->triindex);
-
-                // NOTE: this assumes that all skingroup textures are the same size
-                data.texCoordScale = Vector2{
-                    1.0f / (float)texture->width,
-                    1.0f / (float)texture->height
-                };
 
                 // temporary working memory for the traingle soup...
                 TempMemoryScope meshTemp;
@@ -694,6 +715,7 @@ static void BuildStudioVertexBuffer(StudioCache *cache, model_t *model, studiohd
     }
 
     AssignBonePalettes(cache, build, maxBones);
+    UploadStudioModel(cache, build);
 
     for (int i = 0; i < subModelCount; i++)
     {
@@ -710,14 +732,6 @@ static void BuildStudioVertexBuffer(StudioCache *cache, model_t *model, studiohd
             dest->subMeshes[j] = mesh;
         }
     }
-
-    glGenBuffers(1, &cache->vertexBuffer);
-    glBindBuffer(GL_ARRAY_BUFFER, cache->vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER, build.vertexCount * sizeof(StudioVertex), build.vertices, GL_STATIC_DRAW);
-
-    glGenBuffers(1, &cache->indexBuffer);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, cache->indexBuffer);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, build.indexCount * sizeof(GLushort), build.indices, GL_STATIC_DRAW);
 }
 
 static void BuildStudioCache(StudioCache *cache, model_t *model, studiohdr_t *header)
@@ -750,16 +764,6 @@ static void SetCacheIndex(studiohdr_t *header, int index)
     NameField *field = GetNameField(header);
     field->magic = NameFieldMagic;
     field->index = static_cast<uint16_t>(index);
-}
-
-static void ReleaseCache(StudioCache *cache)
-{
-    // we can't free the memory allocated with memoryStaticAlloc, but
-    // those allocations are very small so doesn't matter
-    // free the gpu buffers though
-    glDeleteBuffers(1, &cache->vertexBuffer);
-    glDeleteBuffers(1, &cache->indexBuffer);
-    memset(cache, 0, sizeof(*cache));
 }
 
 StudioCache *studioCacheGet(model_t *model, studiohdr_t *header)
@@ -800,7 +804,8 @@ StudioCache *studioCacheGet(model_t *model, studiohdr_t *header)
             // see if the model has changed (flush command)
             if (header->length != cache->fileLength)
             {
-                ReleaseCache(cache);
+                // just reload the cache, this will leak memory and gpu buffers...
+                memset(cache, 0, sizeof(*cache));
                 BuildStudioCache(cache, model, header);
             }
 

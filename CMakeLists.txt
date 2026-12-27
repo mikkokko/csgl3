@@ -66,6 +66,7 @@ set(RENDER_SRC
     render/shader.cpp
     render/skybox.cpp
     render/sprite.cpp
+    render/studio_buffer.cpp
     render/studio_cache.cpp
     render/studio_misc.cpp
     render/studio_proxy.cpp
@@ -106,7 +107,7 @@ target_compile_definitions(render PRIVATE
 add_custom_command(
     OUTPUT ${SHADER_SOURCES_FILE}
     COMMAND shaderembed ${SHADER_SOURCES} > ${SHADER_SOURCES_FILE}
-    DEPENDS shaderembed ${SHADER_SOURCES}
+    DEPENDS shaderembed ${SHADER_SOURCES} ${SHADER_DIR}/common.glsl ${SHADER_DIR}/shader_common.h
     VERBATIM)
 
 target_sources(render PRIVATE ${SHADER_SOURCES_FILE})

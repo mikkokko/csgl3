@@ -13,12 +13,6 @@ struct type_props
     int size;
 };
 
-struct sampler_props
-{
-    const char *glsl_name;
-    const char *func120;
-};
-
 struct ubo_member
 {
     std::string type;
@@ -83,17 +77,9 @@ static const type_props s_type_props[] = {
     { "vec2", "UboType::Vec2", 8, 8 },
     { "vec3", "UboType::Vec3", 16, 12 },
     { "vec4", "UboType::Vec4", 16, 16 },
+    { "uvec4", "UboType::Uvec4", 16, 16 },
     { "mat4", "UboType::Mat4", 16, 64 },
     { "mat3x4", "UboType::Mat3x4", 16, 48 },
-};
-
-static const sampler_props s_sampler_props[] = {
-    { "sampler1D", "texture1D" },
-    { "sampler2D", "texture2D" },
-    { "sampler3D", "texture3D" },
-    { "samplerCube", "textureCube" },
-    { "sampler1DShadow", "shadow1D" },
-    { "sampler2DShadow", "shadow2D" },
 };
 
 static std::vector<block_group> s_block_groups;
@@ -123,17 +109,9 @@ static const type_props *find_type(const std::string &name)
     return nullptr;
 }
 
-static const char *find_sampler_func120(const std::string &name)
+static bool is_sampler(const std::string &name)
 {
-    for (const sampler_props &props : s_sampler_props)
-    {
-        if (name == props.glsl_name)
-        {
-            return props.func120;
-        }
-    }
-
-    return nullptr;
+    return name.compare(0, 7, "sampler") == 0;
 }
 
 static std::vector<token> tokenize(const std::string &text)
@@ -242,11 +220,10 @@ struct shader_context
     const std::string &raw;
     std::vector<token> tokens;
     std::map<std::string, std::string> defines;
-    std::map<std::string, const char *> sampler_funcs;
     std::vector<binding_entry> ubo_bindings;
     shader_entry entry;
     patcher p140;
-    patcher p120;
+    patcher pflat;
 
     shader_context(const char *path, bool is_vertex, const std::string &pretty, const std::string &raw)
         : path{ path }
@@ -254,7 +231,7 @@ struct shader_context
         , raw{ raw }
         , tokens{ tokenize(raw) }
         , p140{ raw }
-        , p120{ raw }
+        , pflat{ raw }
     {
         entry.pretty = pretty;
     }
@@ -456,7 +433,7 @@ static bool parse_ubo(shader_context &ctx, size_t layout_start, size_t &i, int b
         return false;
     }
 
-    std::string flat120;
+    std::string flat;
     size_t j = i + 3;
 
     while (j < ctx.tokens.size() && !ctx.tok_is(j, "}"))
@@ -492,16 +469,16 @@ static bool parse_ubo(shader_context &ctx, size_t layout_start, size_t &i, int b
             return fail(ctx.path, layout.block_name + "." + member.name + ": expected ;");
         }
 
-        if (!flat120.empty())
+        if (!flat.empty())
         {
-            flat120.push_back('\n');
+            flat.push_back('\n');
         }
-        flat120 += "uniform " + member.type + " " + member.name;
+        flat += "uniform " + member.type + " " + member.name;
         if (member.is_array)
         {
-            flat120 += "[" + std::to_string(member.count) + "]";
+            flat += "[" + std::to_string(member.count) + "]";
         }
-        flat120.push_back(';');
+        flat.push_back(';');
 
         layout.members.push_back(std::move(member));
         j++;
@@ -518,7 +495,7 @@ static bool parse_ubo(shader_context &ctx, size_t layout_start, size_t &i, int b
     }
 
     ctx.p140.replace(layout_start, ctx.tokens[i].start, "layout(std140) ");
-    ctx.p120.replace(layout_start, ctx.tokens[j + 1].end, flat120);
+    ctx.pflat.replace(layout_start, ctx.tokens[j + 1].end, flat);
 
     ctx.entry.ubos.push_back(register_layout(layout));
     i = j + 1;
@@ -531,7 +508,7 @@ bool process_shader(
     const std::string &pretty,
     const std::string &raw,
     std::string &source140,
-    std::string &source120,
+    std::string &sourceFlat,
     shader_reflection &reflection)
 {
     shader_context ctx(path, is_vertex, pretty, raw);
@@ -590,7 +567,7 @@ bool process_shader(
                     }
 
                     ctx.p140.replace(layout_start, ctx.tokens[j].start, "");
-                    ctx.p120.replace(layout_start, ctx.tokens[j].end, "attribute");
+                    ctx.pflat.replace(layout_start, ctx.tokens[j].start, "");
                     i = j + 3;
                     continue;
                 }
@@ -603,8 +580,7 @@ bool process_shader(
                     }
 
                     std::string sampler_type = ctx.tok_str(j + 1);
-                    const char *func120 = find_sampler_func120(sampler_type);
-                    if (!func120)
+                    if (!is_sampler(sampler_type))
                     {
                         return fail(path, "unsupported sampler type '" + sampler_type + "'");
                     }
@@ -615,9 +591,8 @@ bool process_shader(
                         return false;
                     }
 
-                    ctx.sampler_funcs[name] = func120;
                     ctx.p140.replace(layout_start, ctx.tokens[j].start, "");
-                    ctx.p120.replace(layout_start, ctx.tokens[j].start, "");
+                    ctx.pflat.replace(layout_start, ctx.tokens[j].start, "");
                     i = j + 3;
                     continue;
                 }
@@ -625,53 +600,18 @@ bool process_shader(
                 return fail(path, "unsupported layout(...)");
             }
 
-            if (ctx.tok_is(i, "in"))
+            if (is_vertex && ctx.tok_is(i, "in"))
             {
-                if (is_vertex)
-                {
-                    return fail(path, "vertex input missing layout(location = ...)");
-                }
-                ctx.p120.replace(tok.start, tok.end, "varying");
-                continue;
-            }
-
-            if (ctx.tok_is(i, "out"))
-            {
-                if (is_vertex)
-                {
-                    ctx.p120.replace(tok.start, tok.end, "varying");
-                    continue;
-                }
-
-                if (!ctx.tok_is(i + 3, ";"))
-                {
-                    return fail(path, "unsupported fragment output");
-                }
-
-                ctx.p120.replace(tok.start, ctx.tokens[i + 3].end, "#define " + ctx.tok_str(i + 2) + " gl_FragColor");
-                i += 3;
-                continue;
+                return fail(path, "vertex input missing layout(location = ...)");
             }
 
             if (ctx.tok_is(i, "uniform") && i + 2 < ctx.tokens.size())
             {
-                if (find_sampler_func120(ctx.tok_str(i + 1)) || ctx.tok_is(i + 2, "{"))
+                if (is_sampler(ctx.tok_str(i + 1)) || ctx.tok_is(i + 2, "{"))
                 {
                     return fail(path, "'" + ctx.tok_str(i + 1) + "' missing layout(...)");
                 }
             }
-        }
-
-        if (tok.kind == token_kind::word && ctx.tok_is(i, "texture") && ctx.tok_is(i + 1, "(") && i + 2 < ctx.tokens.size())
-        {
-            std::string sampler = ctx.tok_str(i + 2);
-            auto it = ctx.sampler_funcs.find(sampler);
-            if (it == ctx.sampler_funcs.end())
-            {
-                return fail(path, "unknown sampler '" + sampler + "' in texture()");
-            }
-            ctx.p120.replace(tok.start, tok.end, it->second);
-            continue;
         }
 
         if (tok.kind == token_kind::punct)
@@ -697,7 +637,7 @@ bool process_shader(
     }
 
     source140 = ctx.p140.finish();
-    source120 = ctx.p120.finish();
+    sourceFlat = ctx.pflat.finish();
 
     reflection.attrib_count = static_cast<int>(ctx.entry.attribs.size());
     reflection.sampler_count = static_cast<int>(ctx.entry.samplers.size());

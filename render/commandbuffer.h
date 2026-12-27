@@ -9,50 +9,10 @@
 // - Buffers are unmapped after recording completes
 // - The recorded GL calls are executed
 
+#include "dynamicbuffer.h"
+
 namespace Render
 {
-
-constexpr unsigned MaxTextureUnits = 4;
-
-// shadow slot uniform data so that subsequent
-// commandSetUniformData calls with the same data can be skipped
-constexpr int MaxShadowedUniformSize = 64;
-
-struct UniformSlot
-{
-    int shadowSize; // 0 if not shadowed
-    uint8_t shadow[MaxShadowedUniformSize];
-};
-
-// shadowing state to reduce command buffer sizes, overhead is negligible
-// exposed in header for immediate.cpp (FIXME: does it really need this?)
-struct ShadowState
-{
-    GLboolean blendEnable{ GL_FALSE };
-    GLenum blendSrc{};
-    GLenum blendDst{};
-
-    GLboolean depthTest{ GL_TRUE };
-    GLenum depthFunc{};
-    GLboolean depthMask{ GL_TRUE };
-
-    GLboolean cullFace{ GL_TRUE };
-
-    GLuint vertexBuffer{};
-    GLuint indexBuffer{};
-    const VertexFormat *vertexFormat{};
-    int baseVertex{};
-
-    GLuint textureUnit{ ~0u };
-    GLuint texture2Ds[MaxTextureUnits]{};
-    GLuint textureCubeMaps[MaxTextureUnits]{};
-
-    ShaderHandle shader{};
-
-    UniformSlot uniformSlots[MaxUniformBlocks]{};
-};
-
-extern ShadowState g_shadowState;
 
 void commandInit();
 
@@ -76,11 +36,17 @@ void commandPolygonOffset(GLfloat factor, GLfloat units);
 void commandUseProgram(ShaderHandle shader);
 
 // buffer bindings, vertex attributes and vertex buffer set together for convenience (latched state)
-void commandBindVertexBuffer(GLuint buffer, const VertexFormat &format, int baseVertex);
+void commandBindVertexBuffer(GLuint buffer, VertexFormat format, int baseVertex);
 void commandBindIndexBuffer(GLuint buffer);
 
-// does the data upload too for shadowing
-void commandSetUniformData(UniformBlock index, const void *data, int size);
+void commandBindUniformBuffer(UniformBlock index, GLuint buffer, int offset, int size);
+
+// convenience wrapper for above...
+inline void commandSetUniformData(UniformBlock index, const void *data, int size)
+{
+    UniformSpan span = dynamicUniformData(index, data, size);
+    commandBindUniformBuffer(index, span.buffer, span.byteOffset, span.size);
+}
 
 // ActiveTexture and BindTexture combined for your convenience
 void commandBindTexture(GLuint unit, GLenum target, GLuint texture);

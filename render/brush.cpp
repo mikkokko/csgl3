@@ -28,14 +28,12 @@ struct BrushTextureConstants
     int padding;
 };
 
-static const VertexAttrib s_vertexAttribs[] = {
+const VertexFormat g_brushVertexFormat = MakeVertexFormat<gl3_brushvert_t>({
     { &gl3_brushvert_t::position },
     { &gl3_brushvert_t::texCoord },
     { &gl3_brushvert_t::lightmapTexCoord, true },
     { &gl3_brushvert_t::styles }
-};
-
-const VertexFormat g_brushVertexFormat{ sizeof(gl3_brushvert_t), s_vertexAttribs };
+});
 
 static constexpr const char *s_shaderDefines[] = {
     "ALPHA_TEST",
@@ -558,7 +556,50 @@ static bool CullBrushModel(cl_entity_t *entity)
     return g_state.viewFrustum.CullBox(center, extents);
 }
 
-static void LinkAndDrawBrushModel(cl_entity_t *entity, bool lightmapped, bool alphaTest)
+// see if we can draw this submodel with the world batches
+// FIXME: precompute per-submodel texture flags
+// FIXME: duplicate ents??? SURF_MULTI_STYLE, MaxDecals...
+static bool CanBatchBrushModel(cl_entity_t *entity)
+{
+    if (!VectorIsZero(entity->origin) || !VectorIsZero(entity->angles))
+    {
+        return false;
+    }
+
+    bool hasAlternateFrame = (entity->curstate.frame != 0.0f);
+    bool hasScrollSpeed = (entity->curstate.rendercolor.g != 0 || entity->curstate.rendercolor.b != 0);
+    if (!hasAlternateFrame && !hasScrollSpeed)
+    {
+        return true;
+    }
+
+    model_t *model = entity->model;
+    int begin = model->firstmodelsurface;
+    int end = begin + model->nummodelsurfaces;
+
+    for (int i = begin; i < end; i++)
+    {
+        gl3_texture_t *texture = g_worldmodel->surfaces[i].texture;
+        if (!texture)
+        {
+            continue;
+        }
+
+        if (hasAlternateFrame && texture->alternate_anims)
+        {
+            return false;
+        }
+
+        if (hasScrollSpeed && (texture->surfflags & SURF_SCROLL))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static void LinkBrushModel(cl_entity_t *entity)
 {
     // FIXME: this is assuming all brush models are inline models
     model_t *model = entity->model;
@@ -570,8 +611,6 @@ static void LinkAndDrawBrushModel(cl_entity_t *entity, bool lightmapped, bool al
     int end = begin + model->nummodelsurfaces;
 
     float minz = BrushModelMinz(entity);
-
-    GL3_ASSERT(!s_multiStyle);
 
     for (int surfaceIndex = begin; surfaceIndex < end; surfaceIndex++)
     {
@@ -595,6 +634,13 @@ static void LinkAndDrawBrushModel(cl_entity_t *entity, bool lightmapped, bool al
             internalSurfaceDecals(g_worldmodel, surfaceIndex);
         }
     }
+}
+
+static void LinkAndDrawBrushModel(cl_entity_t *entity, bool lightmapped, bool alphaTest)
+{
+    GL3_ASSERT(!s_multiStyle);
+
+    LinkBrushModel(entity);
 
     // stupid hack for color rendermode
     GLuint textureOverride = 0;
@@ -625,17 +671,6 @@ static void SetupConstantBuffer(cl_entity_t *entity, const Vector4 &renderColor)
     commandSetUniformData(UniformBlock::Model, &constants, sizeof(constants));
 }
 
-static void LinkAndDrawWorldModel()
-{
-    SetupConstantBuffer(nullptr, { 1, 1, 1, 1 });
-
-    // setup texturechains, water chain and decals
-    LinkLeaves();
-
-    // no associated entity, lightmapped, not alpha tested, no texture override
-    DrawAllSurfaces(nullptr, true, false, 0);
-}
-
 void brushDrawSolids(
     cl_entity_t **entities,
     int entityCount,
@@ -649,7 +684,14 @@ void brushDrawSolids(
 
     // draw fully opaque stuff
     {
-        LinkAndDrawWorldModel();
+        SetupConstantBuffer(nullptr, { 1, 1, 1, 1 });
+
+        // setup world texturechains, water chain and decals
+        LinkLeaves();
+
+        TempMemoryScope temp;
+        cl_entity_t **unbatched = temp.Alloc<cl_entity_t *>(entityCount);
+        int unbatchedCount = 0;
 
         for (int i = 0; i < entityCount; i++)
         {
@@ -659,13 +701,35 @@ void brushDrawSolids(
                 continue;
             }
 
-            SetupConstantBuffer(entities[i], { 1, 1, 1, 1 });
-            LinkAndDrawBrushModel(entities[i], true, false);
+            if (CanBatchBrushModel(entities[i]))
+            {
+                LinkBrushModel(entities[i]);
+            }
+            else
+            {
+                unbatched[unbatchedCount++] = entities[i];
+            }
+        }
+
+        // no associated entity, lightmapped, not alpha tested, no texture override
+        DrawAllSurfaces(nullptr, true, false, 0);
+
+        for (int i = 0; i < unbatchedCount; i++)
+        {
+            SetupConstantBuffer(unbatched[i], { 1, 1, 1, 1 });
+            LinkAndDrawBrushModel(unbatched[i], true, false);
         }
     }
 
     // draw alpha tested stuff
     {
+        GL3_ASSERT(!s_multiStyle);
+
+        TempMemoryScope temp;
+        cl_entity_t **unbatched = temp.Alloc<cl_entity_t *>(alphaEntityCount);
+        int unbatchedCount = 0;
+        bool hasBatched = false;
+
         for (int i = 0; i < alphaEntityCount; i++)
         {
             // FIXME: could cull earlier...
@@ -674,8 +738,27 @@ void brushDrawSolids(
                 continue;
             }
 
-            SetupConstantBuffer(alphaEntities[i], { 1, 1, 1, 1 });
-            LinkAndDrawBrushModel(alphaEntities[i], true, true);
+            if (CanBatchBrushModel(alphaEntities[i]))
+            {
+                LinkBrushModel(alphaEntities[i]);
+                hasBatched = true;
+            }
+            else
+            {
+                unbatched[unbatchedCount++] = alphaEntities[i];
+            }
+        }
+
+        if (hasBatched)
+        {
+            SetupConstantBuffer(nullptr, { 1, 1, 1, 1 });
+            DrawAllSurfaces(nullptr, true, true, 0);
+        }
+
+        for (int i = 0; i < unbatchedCount; i++)
+        {
+            SetupConstantBuffer(unbatched[i], { 1, 1, 1, 1 });
+            LinkAndDrawBrushModel(unbatched[i], true, true);
         }
     }
 
