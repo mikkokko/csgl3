@@ -28,9 +28,6 @@
 extern "C" void HUD_DrawNormalTriangles();
 extern "C" void HUD_DrawTransparentTriangles();
 
-// temp garbage
-bool GLAD_GL_ARB_uniform_buffer_object = true;
-
 namespace Render
 {
 
@@ -79,6 +76,9 @@ struct FogConstants
     // y: skybox fog factor
     Vector4 fogParams;
 };
+
+// for sandy bridge windows icd, ubos technically supported but unusable
+bool g_useUbos = true;
 
 cl_enginefunc_t g_engfuncs;
 r_studio_interface_t **g_pstudio;
@@ -265,15 +265,7 @@ void Initialize(struct engine_studio_api_s *studio, r_studio_interface_s **pinte
         platformError("OpenGL 3.1 required, current context is %d.%d", GLVersion.major, GLVersion.minor);
     }
 
-    // see if we should disable some extensions
-    if (GLAD_GL_ARB_uniform_buffer_object)
-    {
-        if (IsCrappyIntelICD())
-        {
-            // sandy bridge, ubos technically supported but unusable
-            GLAD_GL_ARB_uniform_buffer_object = 0;
-        }
-    }
+    g_useUbos = !IsCrappyIntelICD();
 
     // calls platformError on failure
     platformInit(

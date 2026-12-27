@@ -124,7 +124,7 @@ StudioVertexAllocation studioVertexUpload(const StudioVertex *vertices, int vert
 
 StudioIndexAllocation studioIndexUpload(const GLushort *indices, int indexCount)
 {
-    GL3_ASSERT(vertexCount > 0);
+    GL3_ASSERT(indexCount > 0);
 
     if (indexCount > s_indexPool.largeThreshold)
     {

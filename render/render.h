@@ -64,6 +64,8 @@ struct State
     Color32 waterColor;
 };
 
+extern bool g_useUbos;
+
 extern cl_enginefunc_t g_engfuncs;
 extern r_studio_interface_t **g_pstudio;
 extern engine_studio_api_t g_engineStudio;

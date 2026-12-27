@@ -18,9 +18,6 @@ struct StudioContext
 
     StudioSubModel *rendererSubModel;
 
-    // bone palette last used to populate the constant registers, -1 if none
-    int bonePalette;
-
     // lighting state
     float ambientlight;
     float shadelight;

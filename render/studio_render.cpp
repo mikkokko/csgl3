@@ -248,32 +248,29 @@ static bool StudioHasElights(const StudioContext &context)
         && context.entity->curstate.renderfx != kRenderFxGlowShell;
 }
 
-static void CopyBones(const StudioBonePalette &palette, Matrix3x4 *dest)
-{
-    const auto *bones = reinterpret_cast<const Matrix3x4 *>(g_engineStudio.StudioGetBoneTransform());
-    for (int i = 0; i < palette.boneCount; i++)
-    {
-        dest[i] = bones[palette.bones[i]];
-    }
-}
-
 static void StudioSetConstants(StudioContext &context)
 {
     GL3_ASSERT(context.header->numbones <= MAXSTUDIOBONES);
 
     StudioConstants constants{};
 
-    GL3_ASSERT(context.cache->paletteCount == 1);
-    const StudioBonePalette &palette = context.cache->palettes[0];
+    const StudioCache &cache = *context.cache;
+    const auto *bones = reinterpret_cast<const Matrix3x4 *>(g_engineStudio.StudioGetBoneTransform());
 
-    if (palette.boneCount == 1)
+    if (cache.skinnedBoneCount == 1)
     {
-        CopyBones(palette, &constants.modelMatrix);
+        constants.modelMatrix = bones[cache.skinnedBones[0]];
     }
     else
     {
-        TexelSpan span = dynamicTextureData(3 * palette.boneCount);
-        CopyBones(palette, static_cast<Matrix3x4 *>(span.data));
+        TexelSpan span = dynamicTextureData(3 * cache.skinnedBoneCount);
+
+        Matrix3x4 *dest = static_cast<Matrix3x4 *>(span.data);
+        for (int i = 0; i < cache.skinnedBoneCount; i++)
+        {
+            dest[i] = bones[cache.skinnedBones[i]];
+        }
+
         constants.boneTexelBase = span.texelOffset;
         s_drawCall.boneTexture = span.texture;
     }
@@ -370,7 +367,7 @@ void studioRestoreRenderer(StudioContext &context)
 static void StudioUseProgram(StudioDrawCall &draw, StudioContext &context, mstudiotexture_t *texture, int textureFlags)
 {
     bool glowShell = (context.entity->curstate.renderfx == kRenderFxGlowShell);
-    unsigned singleBone = (context.cache->palettes[0].boneCount == 1);
+    unsigned singleBone = (context.cache->skinnedBoneCount == 1);
 
     if (glowShell)
     {

@@ -24,10 +24,27 @@ namespace Render
 {
 
 #ifndef SHADER_RELOAD
+// NOTE: used by shaderembed
+struct UboMember
+{
+    const char *name;
+    UboType type;
+    unsigned short count;
+    unsigned short offset;
+};
+
+struct UboLayout
+{
+    const char *blockName;
+    const UboMember *members;
+    unsigned short memberCount;
+    unsigned short binding;
+};
+
 struct ShaderBinding
 {
     const char *name;
-    uint8_t slot;
+    int slot;
 };
 
 struct ShaderData
@@ -55,7 +72,7 @@ struct ShaderData
 
 GLuint g_shaderPrograms[MaxShaderPrograms];
 FlatBlock g_shaderFlatBlocks[MaxShaderPrograms][MaxUniformBlocks];
-const GLint *g_flatUniformLocations;
+const FlatUniform *g_flatUniforms;
 
 constexpr int MaxRegisteredShaders = 16;
 
@@ -93,7 +110,7 @@ struct ShaderManagerState
 
 #ifndef SHADER_RELOAD
     // FIXME: bruh
-    std::vector<GLint> flatLocations;
+    std::vector<FlatUniform> flatUniforms;
 #endif
 };
 
@@ -297,7 +314,23 @@ static void SetupSamplers(GLuint program, const ShaderData &vertData, const Shad
 
     glUseProgram(0);
 }
-static void BindUniformBlocks(GLuint program, const ShaderData &vertData, const ShaderData &fragData)
+
+static void BuildFlatBlock(FlatBlock &block, GLuint program, const UboLayout &layout)
+{
+    block.firstUniform = static_cast<int>(s_state.flatUniforms.size());
+    for (int i = 0; i < layout.memberCount; i++)
+    {
+        const UboMember &member = layout.members[i];
+        GLint location = glGetUniformLocation(program, member.name);
+        if (location != -1)
+        {
+            s_state.flatUniforms.push_back({ location, member.type, member.count, member.offset });
+            block.uniformCount++;
+        }
+    }
+}
+
+static void SetupUniformBlocks(ShaderHandle handle, GLuint program, const ShaderData &vertData, const ShaderData &fragData)
 {
     const UboLayout *seen[MaxUniformBlocks]{};
 
@@ -317,10 +350,17 @@ static void BindUniformBlocks(GLuint program, const ShaderData &vertData, const 
 
             seen[binding] = layout;
 
-            GLuint index = glGetUniformBlockIndex(program, layout->blockName);
-            if (index != GL_INVALID_INDEX)
+            if (g_useUbos)
             {
-                glUniformBlockBinding(program, index, binding);
+                GLuint index = glGetUniformBlockIndex(program, layout->blockName);
+                if (index != GL_INVALID_INDEX)
+                {
+                    glUniformBlockBinding(program, index, binding);
+                }
+            }
+            else
+            {
+                BuildFlatBlock(g_shaderFlatBlocks[handle][binding], program, *layout);
             }
         }
     }
@@ -362,49 +402,6 @@ static GLuint LinkShaderProgram(const char *name, GLuint vs, GLuint fs)
 }
 
 #ifndef SHADER_RELOAD
-static void BuildFlatBlocks(ShaderHandle handle, GLuint program, const ShaderData &vertData, const ShaderData &fragData)
-{
-    const UboLayout *layouts[MaxUniformBlocks]{};
-
-    for (const ShaderData *data : { &vertData, &fragData })
-    {
-        for (int i = 0; i < data->uboCount; i++)
-        {
-            const UboLayout *layout = data->ubos[i];
-            int binding = layout->binding;
-            GL3_ASSERT(binding < MaxUniformBlocks);
-
-            if (layouts[binding])
-            {
-                GL3_ASSERT(layouts[binding] == layout);
-                continue;
-            }
-
-            layouts[binding] = layout;
-        }
-    }
-
-    for (int binding = 0; binding < MaxUniformBlocks; binding++)
-    {
-        const UboLayout *layout = layouts[binding];
-        if (!layout)
-        {
-            continue;
-        }
-
-        FlatBlock &block = g_shaderFlatBlocks[handle][binding];
-        block.layout = layout;
-        block.locationOffset = static_cast<int>(s_state.flatLocations.size());
-
-        for (int i = 0; i < layout->memberCount; i++)
-        {
-            s_state.flatLocations.push_back(glGetUniformLocation(program, layout->members[i].name));
-        }
-    }
-}
-#endif
-
-#ifndef SHADER_RELOAD
 static void BuildShaderVariant(
     const ShaderInfo &info,
     const ShaderData &vertData,
@@ -444,15 +441,7 @@ static void BuildShaderVariant(
     g_shaderPrograms[handle] = program;
 
 #ifndef SHADER_RELOAD
-    if (GLAD_GL_ARB_uniform_buffer_object)
-    {
-        BindUniformBlocks(program, vertData, fragData);
-    }
-    else
-    {
-        BuildFlatBlocks(handle, program, vertData, fragData);
-    }
-
+    SetupUniformBlocks(handle, program, vertData, fragData);
     SetupSamplers(program, vertData, fragData);
 #endif
 }
@@ -486,7 +475,7 @@ void shaderUpdate(bool forceRecompile)
 
 #ifndef SHADER_RELOAD
     memset(g_shaderFlatBlocks, 0, sizeof(g_shaderFlatBlocks));
-    s_state.flatLocations.clear();
+    s_state.flatUniforms.clear();
 #endif
 
     // fit the lightgamma curve (FIXME)
@@ -515,7 +504,7 @@ void shaderUpdate(bool forceRecompile)
         const ShaderData &vertData = FindShaderData(vertName);
         const ShaderData &fragData = FindShaderData(fragName);
 
-        if (GLAD_GL_ARB_uniform_buffer_object)
+        if (g_useUbos)
         {
             baseVert.assign(reinterpret_cast<const char *>(vertData.data140), vertData.size140);
             baseFrag.assign(reinterpret_cast<const char *>(fragData.data140), fragData.size140);
@@ -534,7 +523,7 @@ void shaderUpdate(bool forceRecompile)
     }
 
 #ifndef SHADER_RELOAD
-    g_flatUniformLocations = s_state.flatLocations.data();
+    g_flatUniforms = s_state.flatUniforms.data();
 #endif
 
     // delete shaders that are not used by the current programs (probably won't be used by future programs either)

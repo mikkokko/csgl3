@@ -120,7 +120,6 @@ static void StudioSetupLighting(struct alight_s *plighting)
         s_context.model = s_model;
         s_context.header = s_header;
         s_context.cache = studioCacheGet(s_model, s_header);
-        s_context.bonePalette = -1;
 
         studioSetupLighting(s_context, plighting);
     }

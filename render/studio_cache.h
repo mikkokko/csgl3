@@ -6,7 +6,6 @@ namespace Render
 
 struct StudioSubMesh
 {
-    int bonePalette;
     int skinref;
 
     unsigned indexOffsetInBytes;
@@ -37,12 +36,6 @@ struct StudioVertex
     int8_t smoothNormal[4];
 };
 
-struct StudioBonePalette
-{
-    int boneCount;
-    uint8_t bones[MAXSTUDIOBONES];
-};
-
 struct StudioCache
 {
     char fileName[64];
@@ -53,10 +46,8 @@ struct StudioCache
     GLuint vertexBuffer;
     GLuint indexBuffer;
 
-    // needed for when UBOs are not available and we encounter
-    // a model that uses more than MAX_BONES_SM3 bones for skinning...
-    int paletteCount;
-    StudioBonePalette *palettes;
+    int skinnedBoneCount;
+    uint8_t skinnedBones[MAXSTUDIOBONES];
 };
 
 StudioCache *studioCacheGet(model_t *model, studiohdr_t *header);

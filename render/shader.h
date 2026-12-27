@@ -31,41 +31,31 @@ enum class UboType
     Mat3x4,
 };
 
-// NOTE: used by shaderembed
-struct UboMember
-{
-    const char *name;
-    UboType type;
-    unsigned short count;
-    unsigned short offset;
-};
-
-// NOTE: used by shaderembed
-struct UboLayout
-{
-    const char *blockName;
-    const UboMember *members;
-    unsigned short memberCount;
-    unsigned short binding;
-};
-
 constexpr int MaxShaderPrograms = 64;
 
 using ShaderHandle = uint8_t;
 static_assert(MaxShaderPrograms <= 256, "bruh");
 
+struct FlatUniform
+{
+    GLint location;
+    UboType type;
+    unsigned short count;
+    unsigned short offset;
+};
+
 // for mapping UBO locations to plain uniforms, only
 // used when ARB_uniform_buffer_object is not available
 struct FlatBlock
 {
-    const UboLayout *layout; // null if not present
-    int locationOffset; // index into g_flatUniformLocations
+    int firstUniform; // index into g_flatUniforms
+    int uniformCount;
     unsigned sequence; // draw time dirtiness checks
 };
 
 extern GLuint g_shaderPrograms[MaxShaderPrograms];
 extern FlatBlock g_shaderFlatBlocks[MaxShaderPrograms][MaxUniformBlocks];
-extern const GLint *g_flatUniformLocations;
+extern const FlatUniform *g_flatUniforms;
 
 void shaderInit();
 void shaderUpdate(bool forceRecompile = false);

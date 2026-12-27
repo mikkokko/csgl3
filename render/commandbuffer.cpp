@@ -87,7 +87,6 @@ static ShadowState s_shadowState;
 struct FlatUboBinding
 {
     const uint8_t *data;
-    int size;
     unsigned sequence; // for dirtiness checks
 };
 
@@ -212,11 +211,13 @@ static bool IsFinished()
     return s_readOffset == s_size;
 }
 
-static void SetUniform(GLint location, const UboMember &member, const uint8_t *base, int count)
+static void SetUniform(const FlatUniform &uniform, const uint8_t *base)
 {
-    const void *ptr = base + member.offset;
+    const void *ptr = base + uniform.offset;
+    GLint location = uniform.location;
+    int count = uniform.count;
 
-    switch (member.type)
+    switch (uniform.type)
     {
     case UboType::Float:
         glUniform1fv(location, count, static_cast<const GLfloat *>(ptr));
@@ -235,7 +236,7 @@ static void SetUniform(GLint location, const UboMember &member, const uint8_t *b
         glUniform4fv(location, count, static_cast<const GLfloat *>(ptr));
         break;
     case UboType::Uvec4:
-        glUniform4uiv(location, count, static_cast<const GLuint*>(ptr));
+        glUniform4uiv(location, count, static_cast<const GLuint *>(ptr));
         break;
     case UboType::Mat4:
         glUniformMatrix4fv(location, count, GL_FALSE, static_cast<const GLfloat *>(ptr));
@@ -246,32 +247,7 @@ static void SetUniform(GLint location, const UboMember &member, const uint8_t *b
     }
 }
 
-static int UboTypeSize(UboType type)
-{
-    switch (type)
-    {
-    case UboType::Float:
-    case UboType::Int:
-    case UboType::Bool:
-        return 4;
-    case UboType::Vec2:
-        return 8;
-    case UboType::Vec3:
-        return 12;
-    case UboType::Vec4:
-    case UboType::Uvec4:
-        return 16;
-    case UboType::Mat4:
-        return 64;
-    case UboType::Mat3x4:
-        return 48;
-    }
-
-    GL3_ASSERT(false);
-    return 0;
-}
-
-static void FlushFlatUbos(ShaderHandle shader, FlatUboBinding *flatUboBindings)
+static void FlushFlatUbos(ShaderHandle shader, const FlatUboBinding *flatUboBindings)
 {
     GL3_ASSERT(shader);
     FlatBlock *blocks = g_shaderFlatBlocks[shader];
@@ -279,45 +255,17 @@ static void FlushFlatUbos(ShaderHandle shader, FlatUboBinding *flatUboBindings)
     for (int i = 0; i < MaxUniformBlocks; i++)
     {
         FlatBlock &block = blocks[i];
-        if (!block.layout)
-        {
-            // not used by this program
-            continue;
-        }
-
         const FlatUboBinding &binding = flatUboBindings[i];
-        if (block.sequence == binding.sequence)
+        if (!block.uniformCount || block.sequence == binding.sequence)
         {
-            // no change
             continue;
         }
 
-        // yes change... blast the glUniform* calls
         block.sequence = binding.sequence;
-
-        const UboLayout *layout = block.layout;
-        const GLint *locations = g_flatUniformLocations + block.locationOffset;
-
-        for (int j = 0; j < layout->memberCount; j++)
+        const FlatUniform *uniforms = &g_flatUniforms[block.firstUniform];
+        for (int j = 0; j < block.uniformCount; j++)
         {
-            GLint location = locations[j];
-            if (location == -1)
-            {
-                continue;
-            }
-
-            const UboMember &member = layout->members[j];
-
-            // clamp for bones
-            int count = member.count;
-            if (count > 1)
-            {
-                int maxCount = (binding.size - member.offset) / UboTypeSize(member.type);
-                count = Q_min(count, maxCount);
-                GL3_ASSERT(count > 0);
-            }
-
-            SetUniform(location, member, binding.data, count);
+            SetUniform(uniforms[j], binding.data);
         }
     }
 }
@@ -364,7 +312,7 @@ void commandExecute()
             g_state.uniformBindCount++;
 #endif
 
-            if (GLAD_GL_ARB_uniform_buffer_object)
+            if (g_useUbos)
             {
                 glBindBufferRange(GL_UNIFORM_BUFFER, binding, buffer, offset, size);
             }
@@ -373,7 +321,6 @@ void commandExecute()
                 // FIXME: bruh
                 static unsigned sequence;
                 flatUboBindings[binding].data = &g_flatUboData[offset];
-                flatUboBindings[binding].size = static_cast<int>(size);
                 flatUboBindings[binding].sequence = ++sequence;
             }
         }
@@ -424,7 +371,7 @@ void commandExecute()
 
         case CmdDrawElementsBaseVertex:
         {
-            if (!GLAD_GL_ARB_uniform_buffer_object)
+            if (!g_useUbos)
             {
                 FlushFlatUbos(shader, flatUboBindings);
             }

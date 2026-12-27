@@ -122,10 +122,6 @@ typedef struct rect_s
 #endif
 #include <glad/glad.h>
 
-// FIXME: cull these, can't support anything older than gl 3.1 now with vtf
-extern bool GLAD_GL_ARB_uniform_buffer_object;
-#define GLAD_GL_ARB_map_buffer_range true
-
 #include "../shaders/shader_common.h"
 
 #include "render_interface.h"

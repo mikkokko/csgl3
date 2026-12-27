@@ -2,8 +2,12 @@
 #include "dynamicbuffer.h"
 #include "texture.h"
 
-// we want to introduce a cpu stall if the gpu is still using the buffer
-#define WANT_TO_STALL
+// we want to introduce a cpu stall if the gpu is still using the buffer, so leave out GL_MAP_INVALIDATE_BUFFER_BIT
+#if 0
+constexpr int MapBufferRangeFlags  = GL_MAP_WRITE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT | GL_MAP_INVALIDATE_BUFFER_BIT;
+#else
+constexpr int MapBufferRangeFlags = GL_MAP_WRITE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT;
+#endif
 
 namespace Render
 {
@@ -56,26 +60,8 @@ public:
 
         glBindBuffer(m_target, buffer.handle);
 
-        void *mapped;
-        if (GLAD_GL_ARB_map_buffer_range)
-        {
-            int flags = GL_MAP_WRITE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT;
-#ifndef WANT_TO_STALL
-            flags |= GL_MAP_INVALIDATE_BUFFER_BIT;
-#endif
-            mapped = glMapBufferRange(m_target, 0, m_bufferSize, flags);
-        }
-        else
-        {
-#ifndef WANT_TO_STALL
-            // just hope that this will work...
-            glBufferData(m_target, m_bufferSize, nullptr, GL_STREAM_DRAW);
-#endif
-            mapped = glMapBuffer(m_target, GL_WRITE_ONLY);
-        }
-
-        GL3_ASSERT(mapped);
-        buffer.mapped = static_cast<uint8_t *>(mapped);
+        buffer.mapped = static_cast<uint8_t *>(glMapBufferRange(m_target, 0, m_bufferSize, MapBufferRangeFlags));
+        GL3_ASSERT(buffer.mapped);
         GL3_ASSERT(m_offset == 0);
     }
 
@@ -95,11 +81,7 @@ public:
 
         glBindBuffer(m_target, buffer.handle);
 
-        if (GLAD_GL_ARB_map_buffer_range)
-        {
-            glFlushMappedBufferRange(m_target, 0, m_offset);
-        }
-
+        glFlushMappedBufferRange(m_target, 0, m_offset);
         glUnmapBuffer(m_target);
         buffer.mapped = nullptr;
 
@@ -275,11 +257,7 @@ class DynamicTextureBuffer
         }
 
         glBindBuffer(GL_TEXTURE_BUFFER, page.buffers[index].buffer);
-        int flags = GL_MAP_WRITE_BIT | GL_MAP_FLUSH_EXPLICIT_BIT;
-#ifndef WANT_TO_STALL
-        flags |= GL_MAP_INVALIDATE_BUFFER_BIT;
-#endif
-        m_mapped = static_cast<uint8_t *>(glMapBufferRange(GL_TEXTURE_BUFFER, 0, TexturePageBytes, flags));
+        m_mapped = static_cast<uint8_t *>(glMapBufferRange(GL_TEXTURE_BUFFER, 0, TexturePageBytes, MapBufferRangeFlags));
         GL3_ASSERT(m_mapped);
     }
 
@@ -347,7 +325,7 @@ struct UniformCacheSlot
 
 static UniformCacheSlot s_uniformCache[MaxUniformBlocks];
 
-// only used when GLAD_GL_ARB_uniform_buffer_object is not supported
+// only used with g_useUbos==false
 // could trivially make this reallocating, but eh
 constexpr int FlatUboSize = 1 << 21;
 uint8_t g_flatUboData[FlatUboSize];
@@ -358,7 +336,7 @@ void dynamicBuffersInit()
     s_vertex.Init();
     s_index.Init();
 
-    if (GLAD_GL_ARB_uniform_buffer_object)
+    if (g_useUbos)
     {
         glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &s_uniformBufferOffsetAlignment);
         s_uniform.Init();
@@ -373,7 +351,7 @@ void dynamicBuffersMap()
     s_index.Map(s_bufferFrame);
     s_index.BeginFrame(s_bufferFrame);
 
-    if (GLAD_GL_ARB_uniform_buffer_object)
+    if (g_useUbos)
     {
         s_uniform.Map(s_bufferFrame);
         s_uniform.BeginFrame(s_bufferFrame);
@@ -392,7 +370,7 @@ void dynamicBuffersUnmap()
     s_vertex.Unmap(s_bufferFrame);
     s_index.Unmap(s_bufferFrame);
 
-    if (GLAD_GL_ARB_uniform_buffer_object)
+    if (g_useUbos)
     {
         s_uniform.Unmap(s_bufferFrame);
     }
@@ -438,7 +416,7 @@ UniformSpan dynamicUniformData(UniformBlock block, const void *data, int size)
     }
 
     UniformSpan result;
-    if (!GLAD_GL_ARB_uniform_buffer_object)
+    if (!g_useUbos)
     {
         int offset = AlignUp(s_flatUboOffset, 16);
         if (offset + size > FlatUboSize)
