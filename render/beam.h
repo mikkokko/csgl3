@@ -8,6 +8,7 @@ void beamInit();
 void beamClear();
 
 BEAM *beamAllocate();
+void beamKill(int deadEntity);
 
 void beamSetup(
     BEAM &beam,
@@ -21,6 +22,8 @@ void beamSetup(
     float speed);
 
 cl_entity_t *beamGetBeamEntity(int index);
+
+bool beamCullPvs(const Vector3& start, const Vector3& end);
 
 void beamDraw();
 

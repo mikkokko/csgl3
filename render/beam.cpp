@@ -7,15 +7,8 @@
 #include "internal.h"
 #include "hudgl3.h"
 #include "triapigl3.h"
-
-#define NOT_IMPL() \
-    do \
-    { \
-        static bool bitched; \
-        if (!bitched) \
-            g_engfuncs.Con_Printf("%s not implemented\n", __FUNCTION__); \
-        bitched = true; \
-    } while (0)
+#include "pvs.h"
+#include "brush.h"
 
 namespace Render
 {
@@ -31,6 +24,9 @@ static BEAM *s_activeBeams;
 constexpr int NoiseCount = 128;
 static float s_noise[NoiseCount + 1];
 
+constexpr int RingNoiseRepeats = 8;
+constexpr int MaxRingSegments = NoiseCount * RingNoiseRepeats;
+
 void beamInit()
 {
     // nothing currently
@@ -38,8 +34,9 @@ void beamInit()
 
 void beamClear()
 {
-    s_activeBeams = nullptr;
+    memset(s_beams, 0, sizeof(s_beams));
 
+    s_activeBeams = nullptr;
     s_freeBeams = &s_beams[0];
 
     for (int i = 0; i < MaxBeams; i++)
@@ -64,6 +61,29 @@ BEAM *beamAllocate()
     s_activeBeams = beam;
 
     return beam;
+}
+
+void beamKill(int deadEntity)
+{
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (BEAM *beam = s_activeBeams; beam; beam = beam->next)
+    {
+        if ((beam->flags & FBEAM_STARTENTITY) && beam->startEntity == deadEntity)
+        {
+            beam->flags &= ~(FBEAM_STARTENTITY | FBEAM_FOREVER);
+            if (beam->type != TE_BEAMFOLLOW)
+            {
+                beam->die = clientTime;
+            }
+        }
+
+        if ((beam->flags & FBEAM_ENDENTITY) && beam->endEntity == deadEntity)
+        {
+            beam->flags &= ~(FBEAM_ENDENTITY | FBEAM_FOREVER);
+            beam->die = clientTime;
+        }
+    }
 }
 
 void beamSetup(
@@ -153,13 +173,43 @@ cl_entity_t *beamGetBeamEntity(int index)
     return g_engfuncs.GetEntityByIndex(BEAMENT_ENTITY(index));
 }
 
-static bool FrustumCullBeam(const Vector3 &start, const Vector3 &end)
+// should match engine
+static void GetBeamBounds(const Vector3& start, const Vector3& end, Vector3& mins, Vector3& maxs)
 {
-    // don't perform a line cull, it causes popping
-    // use sloppy sphere test, although it can be inefficient...
-    Vector3 center = VectorLerp(start, end, 0.5f);
-    float radius = PointDistance(center, start);
-    return g_state.viewFrustum.CullSphere(center, radius);
+    mins.x = Q_min(start.x, end.x);
+    mins.y = Q_min(start.y, end.y);
+    mins.z = Q_min(start.z, end.z);
+
+    maxs.x = Q_max(start.x, end.x);
+    maxs.y = Q_max(start.y, end.y);
+    maxs.z = Q_max(start.z, end.z);
+
+    maxs.x += ((mins.x == maxs.x) ? 1.0f : 0.0f);
+    maxs.y += ((mins.y == maxs.y) ? 1.0f : 0.0f);
+    maxs.z += ((mins.z == maxs.z) ? 1.0f : 0.0f);
+}
+
+bool beamCullPvs(const Vector3& start, const Vector3& end)
+{
+    Vector3 mins, maxs;
+    GetBeamBounds(start, end, mins, maxs);
+    return pvsNode(g_worldmodel->nodes, mins, maxs) ? false : true;
+}
+
+static bool CullBeam(const Vector3 &start, const Vector3 &end)
+{
+    Vector3 mins, maxs;
+    GetBeamBounds(start, end, mins, maxs);
+
+    if (!pvsNode(g_worldmodel->nodes, mins, maxs))
+    {
+        return true;
+    }
+
+    Vector3 center = (mins + maxs) * 0.5f;
+    Vector3 extents = (maxs - mins) * 0.5f;
+
+    return g_state.viewFrustum.CullBox(center, extents);
 }
 
 static Vector3 ScreenTransform(const Vector3 &world)
@@ -167,6 +217,13 @@ static Vector3 ScreenTransform(const Vector3 &world)
     float x, y;
     hudWorldToScreen(world, x, y);
     return { x, y, 0 };
+}
+
+static Vector3 BeamNormal(const Vector3 &screenLast, const Vector3 &screen)
+{
+    Vector3 dir = screen - screenLast;
+    VectorNormalize(dir);
+    return g_state.viewUp * dir.x - g_state.viewRight * dir.y;
 }
 
 // biirred‰‰ v‰h‰ segsi‰ :DDD
@@ -203,10 +260,7 @@ static void DrawSegs(const Vector3 &source, const Vector3 &delta, float width, f
         screenLast = ScreenTransform(source);
         screen = ScreenTransform(source + delta * div);
 
-        Vector3 tmp = screen - screenLast;
-        VectorNormalize(tmp);
-
-        Vector3 normal = (g_state.viewUp * tmp.x) - (g_state.viewRight * tmp.y);
+        Vector3 normal = BeamNormal(screenLast, screen);
 
         last1 = source + normal * width;
         last2 = source - normal * width;
@@ -240,7 +294,7 @@ static void DrawSegs(const Vector3 &source, const Vector3 &delta, float width, f
 
         if (scale != 0.0f)
         {
-            float jitter = scale * s_noise[noiseIndex / 65536];
+            float jitter = scale * s_noise[(noiseIndex / 65536) & (NoiseCount - 1)];
             if (flags & FBEAM_SINENOISE)
             {
                 point += (g_state.viewUp * sinf(F_PI * fraction * length + freq) * jitter);
@@ -253,14 +307,9 @@ static void DrawSegs(const Vector3 &source, const Vector3 &delta, float width, f
             }
         }
 
-        screen = ScreenTransform(&point.x);
-
-        Vector3 tmp = screen - screenLast;
-        VectorNormalize(tmp);
-
+        screen = ScreenTransform(point);
+        Vector3 normal = BeamNormal(screenLast, screen);
         screenLast = screen;
-
-        Vector3 normal = (g_state.viewUp * tmp.x) - (g_state.viewRight * tmp.y);
 
         last1 = point + normal * width;
         last2 = point - normal * width;
@@ -278,29 +327,260 @@ static void DrawSegs(const Vector3 &source, const Vector3 &delta, float width, f
     }
 }
 
+static void DrawCircularStrip(
+    const Vector3 &center,
+    const Vector3 &xAxis,
+    const Vector3 &yAxis,
+    float width,
+    float scale,
+    float freq,
+    float speed,
+    int segments,
+    float length,
+    int repeats)
+{
+    float div = 1.0f / (float)(segments - 1);
+    float vStep = length * div;
+    float vLast = fmodf(freq * speed, 1.0f);
+
+    int noiseStep = (int)(div * NoiseCount * 65536.0f) * repeats;
+    int noiseIndex = 0;
+    int noiseLeft = segments / repeats;
+
+    Vector3 screenLast{};
+    for (int i = 0; i <= segments; i++)
+    {
+        float fraction = i * div;
+        float sine, cosine;
+        SinCos(fraction * 2.0f * F_PI, sine, cosine);
+
+        Vector3 point = center + xAxis * sine + yAxis * cosine;
+        float jitter = s_noise[(noiseIndex >> 16) & (NoiseCount - 1)] * scale;
+        point += g_state.viewUp * jitter;
+        point += g_state.viewRight * (cosf(fraction * F_PI * 3.0f * repeats + freq) * jitter);
+
+        Vector3 screen = ScreenTransform(point);
+        if (i != 0)
+        {
+            Vector3 normal = BeamNormal(screenLast, screen);
+            Vector3 last1 = point + normal * width;
+            Vector3 last2 = point - normal * width;
+
+            vLast += vStep;
+            g_triapiGL3.TexCoord2f(1, vLast);
+            g_triapiGL3.Vertex3fv(&last2.x);
+            g_triapiGL3.TexCoord2f(0, vLast);
+            g_triapiGL3.Vertex3fv(&last1.x);
+        }
+
+        screenLast = screen;
+        vLast = fmodf(vLast, 1.0f);
+        noiseIndex += noiseStep;
+
+        if (repeats > 1 && --noiseLeft == 0 && scale != 0.0f)
+        {
+            noiseLeft = segments / repeats;
+            FractalNoise(s_noise, NoiseCount);
+        }
+    }
+}
+
 static void DrawTorus(const Vector3 &source, const Vector3 &delta, float width, float scale, float freq, float speed, int segments)
 {
-    NOT_IMPL();
+    if (segments <= 1)
+    {
+        return;
+    }
+
+    segments = Q_min(segments, NoiseCount);
+    float length = Q_max(VectorLength(delta) * 0.01f, 0.5f);
+    float radius = freq * delta.z;
+    Vector3 xAxis{ radius, 0, 0 };
+    Vector3 yAxis{ 0, radius, 0 };
+
+    DrawCircularStrip(source, xAxis, yAxis, width, scale * length, freq, speed, segments, length, 1);
 }
 
 static void DrawDisk(const Vector3 &source, const Vector3 &delta, float width, float scale, float freq, float speed, int segments)
 {
-    NOT_IMPL();
+    if (segments <= 1)
+    {
+        return;
+    }
+
+    segments = Q_min(segments, NoiseCount);
+    float length = Q_max(VectorLength(delta) * 0.01f, 0.5f);
+    float div = 1.0f / (float)(segments - 1);
+    float vStep = length * div;
+    float vLast = fmodf(freq * speed, 1.0f);
+    float radius = freq * delta.z;
+
+    for (int i = 0; i < segments; i++)
+    {
+        float fraction = i * div;
+        float sine, cosine;
+        SinCos(fraction * 2.0f * F_PI, sine, cosine);
+
+        g_triapiGL3.Brightness(1);
+        g_triapiGL3.TexCoord2f(1, vLast);
+        g_triapiGL3.Vertex3f(source.x, source.y, source.z);
+
+        g_triapiGL3.Brightness(1);
+        g_triapiGL3.TexCoord2f(0, vLast);
+        g_triapiGL3.Vertex3f(source.x + sine * radius, source.y + cosine * radius, source.z);
+
+        vLast = fmodf(vLast + vStep, 1.0f);
+    }
 }
 
 static void DrawCylinder(const Vector3 &source, const Vector3 &delta, float width, float scale, float freq, float speed, int segments)
 {
-    NOT_IMPL();
+    if (segments <= 1)
+    {
+        return;
+    }
+
+    segments = Q_min(segments, NoiseCount);
+    float length = Q_max(VectorLength(delta) * 0.01f, 0.5f);
+    float div = 1.0f / (float)(segments - 1);
+    float vStep = length * div;
+    float vLast = fmodf(freq * speed, 1.0f);
+    float topRadius = freq * delta.z;
+    float bottomRadius = freq * (delta.z + width);
+
+    for (int i = 0; i < segments; i++)
+    {
+        float fraction = i * div;
+        float sine, cosine;
+        SinCos(fraction * 2.0f * F_PI, sine, cosine);
+
+        g_triapiGL3.Brightness(0);
+        g_triapiGL3.TexCoord2f(1, vLast);
+        g_triapiGL3.Vertex3f(source.x + sine * topRadius, source.y + cosine * topRadius, source.z + width);
+
+        g_triapiGL3.Brightness(1);
+        g_triapiGL3.TexCoord2f(0, vLast);
+        g_triapiGL3.Vertex3f(source.x + sine * bottomRadius, source.y + cosine * bottomRadius, source.z - width);
+
+        vLast = fmodf(vLast + vStep, 1.0f);
+    }
 }
 
 static void DrawBeamFollow(BEAM &beam, float frametime)
 {
-    NOT_IMPL();
+    particleFreeDead(&beam.particles);
+
+    float clientTime = g_engfuncs.GetClientTime();
+    float distance = 0.0f;
+    if (beam.flags & FBEAM_STARTENTITY)
+    {
+        if (beam.particles)
+        {
+            distance = VectorLength(beam.particles->org - beam.source);
+        }
+
+        if (!beam.particles || distance >= 32.0f)
+        {
+            particle_t *particle = particleAllocateTo(&beam.particles);
+            if (particle)
+            {
+                particle->org = beam.source;
+                particle->vel = Vector3{};
+                particle->die = clientTime + beam.amplitude;
+                beam.die = particle->die;
+                distance = 0.0f;
+            }
+        }
+    }
+
+    particle_t *head = beam.particles;
+    if (!head)
+    {
+        return;
+    }
+
+    Vector3 start = beam.source;
+    if (distance == 0.0f)
+    {
+        start = head->org;
+        head = head->next;
+        if (!head)
+        {
+            return;
+        }
+    }
+
+    Vector3 screenLast = ScreenTransform(start);
+    Vector3 screen = ScreenTransform(head->org);
+    Vector3 normal = BeamNormal(screenLast, screen);
+    Vector3 last1 = start + normal * beam.width;
+    Vector3 last2 = start - normal * beam.width;
+
+    float div = 1.0f / beam.amplitude;
+    float brightness = (beam.die - clientTime) * div;
+
+    for (particle_t *particle = head; particle; particle = particle->next)
+    {
+        g_triapiGL3.Brightness(brightness);
+        g_triapiGL3.TexCoord2f(0, 0);
+        g_triapiGL3.Vertex3fv(&last1.x);
+        g_triapiGL3.Brightness(brightness);
+        g_triapiGL3.TexCoord2f(1, 0);
+        g_triapiGL3.Vertex3fv(&last2.x);
+
+        screen = ScreenTransform(particle->org);
+        normal = BeamNormal(screenLast, screen);
+        screenLast = screen;
+
+        last1 = particle->org + normal * beam.width;
+        last2 = particle->org - normal * beam.width;
+        brightness = particle->next ? (particle->die - clientTime) * div : 0.0f;
+
+        g_triapiGL3.Brightness(brightness);
+        g_triapiGL3.TexCoord2f(1, 1);
+        g_triapiGL3.Vertex3fv(&last2.x);
+        g_triapiGL3.Brightness(brightness);
+        g_triapiGL3.TexCoord2f(0, 1);
+        g_triapiGL3.Vertex3fv(&last1.x);
+    }
+
+    for (particle_t *particle = beam.particles; particle; particle = particle->next)
+    {
+        particle->org += particle->vel * frametime;
+    }
 }
 
-static void DrawRing(const Vector3 &source, const Vector3 &delta, float width, float amplitude, float freq, float speed, int segments)
+static void DrawRing(const Vector3 &source, Vector3 &delta, float width, float amplitude, float freq, float speed, int segments)
 {
-    NOT_IMPL();
+    if (segments <= 1)
+    {
+        return;
+    }
+
+    segments = Q_min((int)(segments * M_PI), MaxRingSegments);
+    float length = Q_max(VectorLength(delta) * 0.01f * F_PI, 0.5f) / RingNoiseRepeats;
+    float scale = amplitude * length;
+
+    delta *= 0.5f;
+    Vector3 center = source + delta;
+    float radius = VectorLength(delta);
+    Vector3 extents{ radius, radius, scale };
+
+    if (!g_worldmodel->nodes || !pvsNode(g_worldmodel->nodes, center - extents, center + extents))
+    {
+        return;
+    }
+
+    if (g_state.viewFrustum.CullBox(center, extents))
+    {
+        return;
+    }
+
+    Vector3 yAxis{ delta.y, -delta.x, 0 };
+    VectorNormalize(yAxis);
+    yAxis *= radius;
+
+    DrawCircularStrip(center, delta, yAxis, width, scale, freq, speed, segments, length, RingNoiseRepeats);
 }
 
 static Vector3 GetAttachmentPoint(cl_entity_t *entity, int attachmentIndex)
@@ -437,7 +717,7 @@ static void DrawBeam(BEAM &beam, float frametime)
         }
     }
 
-    if (beam.type == TE_BEAMPOINTS && FrustumCullBeam(beam.source, beam.target))
+    if (beam.type == TE_BEAMPOINTS && CullBeam(beam.source, beam.target))
     {
         return;
     }
@@ -632,6 +912,7 @@ static void FreeDeadBeams(float clientTime)
                 s_activeBeams = next;
             }
 
+            particleFreeList(&current->particles);
             current->next = s_freeBeams;
             s_freeBeams = current;
 

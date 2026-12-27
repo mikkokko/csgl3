@@ -39,8 +39,14 @@ bool hudWorldToScreen(const Vector3 &p, float &x, float &y)
     float clip_y = m.m01 * p.x + m.m11 * p.y + m.m21 * p.z + m.m31;
     float clip_w = m.m03 * p.x + m.m13 * p.y + m.m23 * p.z + m.m33;
 
-    x = clip_x / clip_w;
-    y = clip_y / clip_w;
+    x = clip_x;
+    y = clip_y;
+
+    if (clip_w != 0.0f)
+    {
+        x /= clip_w;
+        y /= clip_w;
+    }
 
     // return value is used by triapi
     return clip_w <= 0;

@@ -35,9 +35,7 @@ static const uint32_t s_particleTextureData[4][4] = {
     { 0x00FFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0x00FFFFFF },
 };
 
-static const int s_ramp1[] = { 111, 109, 107, 105, 103, 101, 99, 97 };
 static const int s_ramp2[] = { 111, 110, 109, 108, 107, 106, 104, 102 };
-static const int s_ramp3[] = { 109, 107, 6, 5, 4, 3, 0, 0 };
 static const int s_sparkRamp[] = { 254, 253, 252, 111, 110, 109, 108, 103, 96 };
 
 static color24 s_tracerColors[] = {
@@ -52,7 +50,8 @@ static color24 s_tracerColors[] = {
     { 255, 130, 90 },
     { 255, 140, 90 },
     { 200, 130, 90 },
-    { 255, 120, 70 }
+    { 255, 120, 70 },
+    { 0, 0, 0 }
 };
 
 static const float s_tracerSizes[] = { 1.5f, 0.5f, 1, 1, 1, 1, 1, 1, 1, 1 };
@@ -172,12 +171,13 @@ void particleClear()
     for (int i = 0; i < MaxParticles; i++)
     {
         s_particles[i].next = &s_particles[i + 1];
+        s_particles[i].deathfunc = nullptr;
     }
 
     s_particles[MaxParticles - 1].next = nullptr;
 }
 
-static particle_t *AllocateParticle(particle_t **head)
+particle_t *particleAllocateTo(particle_t **head)
 {
     particle_t *particle = s_freeParticles;
     if (!particle)
@@ -195,12 +195,34 @@ static particle_t *AllocateParticle(particle_t **head)
 
 particle_t *particleAllocate()
 {
-    return AllocateParticle(&s_activeParticles);
+    return particleAllocateTo(&s_activeParticles);
 }
 
 particle_t *particleAllocateTracer()
 {
-    return AllocateParticle(&s_activeTracers);
+    return particleAllocateTo(&s_activeTracers);
+}
+
+static void FreeParticle(particle_t **head)
+{
+    particle_t *particle = *head;
+    if (particle->deathfunc)
+    {
+        particle->deathfunc(particle);
+        particle->deathfunc = nullptr;
+    }
+
+    *head = particle->next;
+    particle->next = s_freeParticles;
+    s_freeParticles = particle;
+}
+
+void particleFreeList(particle_t **head)
+{
+    while (*head)
+    {
+        FreeParticle(head);
+    }
 }
 
 // got confused by valve's shitty code so this was rewritten, in practice should work the same
@@ -214,16 +236,7 @@ void particleFreeDead(particle_t **head)
         particle_t *particle = *current;
         if (particle->die < time)
         {
-            if (particle->deathfunc)
-            {
-                particle->deathfunc(particle);
-                particle->deathfunc = nullptr;
-            }
-
-            *current = particle->next;
-
-            particle->next = s_freeParticles;
-            s_freeParticles = particle;
+            FreeParticle(current);
         }
         else
         {
@@ -429,6 +442,9 @@ static void ParticleUpdate(particle_t *particle, float frametime, float gravity)
 
     switch (particle->type)
     {
+    case pt_static:
+        break;
+
     case pt_grav:
         particle->vel.z -= gravity * 20;
         break;
@@ -442,7 +458,7 @@ static void ParticleUpdate(particle_t *particle, float frametime, float gravity)
         if (particle->ramp < 6)
         {
             particle->packedColor = 0;
-            particle->color = (short)s_ramp3[(int)particle->ramp];
+            particle->color = ParticleRamp3[static_cast<int>(particle->ramp)];
         }
         else
         {
@@ -456,7 +472,7 @@ static void ParticleUpdate(particle_t *particle, float frametime, float gravity)
         if (particle->ramp < 8)
         {
             particle->packedColor = 0;
-            particle->color = (short)s_ramp1[(int)particle->ramp];
+            particle->color = ParticleRamp1[static_cast<int>(particle->ramp)];
         }
         else
         {

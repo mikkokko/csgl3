@@ -14,8 +14,6 @@ static model_t *s_muzzleflashSprites[3];
 
 static cvar_t *tracerlength;
 
-#define NOT_IMPL() g_engfuncs.Con_Printf("[EFX] %s not implemented", __func__)
-
 // fucked up: when nvgs are on, CL_AllocDlight is called *every frame* to allocate a 0.1 seconds lasting dlight
 // this means that CL_AllocDlight will run out of dlights, and every call to it will iterate through the
 // entire array trying to find a free spot.. this takes a lot of cpu time
@@ -29,6 +27,12 @@ static dlight_t s_capturedDlights[MAX_DLIGHTS];
 static bool s_capturingDlights;
 
 static void R_SparkStreaks(float *pos, int count, int velocityMin, int velocityMax);
+static BEAM *R_BeamLightning(float *start, float *end, int modelIndex, float life, float width, float amplitude, float brightness, float speed);
+
+static Vector3 RandomVector(float min, float max)
+{
+    return { randomFloat(min, max), randomFloat(min, max), randomFloat(min, max) };
+}
 
 void effectsBeginDlightCapture()
 {
@@ -56,7 +60,6 @@ void effectsEndDlightCapture()
     s_capturedDlightCount = 0;
 }
 
-// FIXME: not tested
 static particle_t *R_AllocParticle(void (*callback)(struct particle_s *particle, float frametime))
 {
     if (!g_state.active)
@@ -71,6 +74,7 @@ static particle_t *R_AllocParticle(void (*callback)(struct particle_s *particle,
         return nullptr;
     }
 
+    particle->type = pt_clientcustom;
     particle->die = g_engfuncs.GetClientTime();
     particle->color = 0;
     particle->callback = callback;
@@ -83,7 +87,6 @@ static particle_t *R_AllocParticle(void (*callback)(struct particle_s *particle,
     return particle;
 }
 
-// FIXME: not tested
 static void R_BlobExplosion(float *org)
 {
     if (!g_state.active)
@@ -130,8 +133,35 @@ static void R_Blood(float *org, float *dir, int pcolor, int speed)
         return s_engineEfx.R_Blood(org, dir, pcolor, speed);
     }
 
-    // uses particles
-    NOT_IMPL();
+    Vector3 direction{ dir };
+    VectorNormalize(direction);
+
+    float clientTime = g_engfuncs.GetClientTime();
+    float particleSpeed = 3.0f * speed;
+
+    for (int i = 0; i < speed / 2; i++)
+    {
+        Vector3 origin = Vector3{ org } + RandomVector(-3, 3);
+        Vector3 velocity = (direction + RandomVector(-0.06f, 0.06f)) * particleSpeed;
+
+        for (int j = 0; j < 8; j++)
+        {
+            particle_t *particle = particleAllocate();
+            if (!particle)
+            {
+                return;
+            }
+
+            particle->die = clientTime + 1.5f;
+            particle->color = static_cast<short>(pcolor + randomInt(0, 9));
+            particle->packedColor = 0;
+            particle->type = pt_vox_grav;
+            particle->org = origin + RandomVector(-1, 1);
+            particle->vel = velocity;
+        }
+
+        particleSpeed -= speed;
+    }
 }
 
 static void R_BloodStream(float *org, float *dir, int pcolor, int speed)
@@ -171,8 +201,10 @@ static void R_BloodStream(float *org, float *dir, int pcolor, int speed)
 
         particle->vel = velDir * static_cast<float>(speedDecay);
 
-        // this doesn't do anything... keeping it anyway for now, many such cases in efx code
-        speedDecay = static_cast<int>((static_cast<float>(speedDecay) - 0.00001f));
+        if (speedDecay > 0)
+        {
+            speedDecay--;
+        }
     }
 
     drop = 0.075f;
@@ -277,8 +309,52 @@ static void R_EntityParticles(struct cl_entity_s *ent)
         return s_engineEfx.R_EntityParticles(ent);
     }
 
-    // uses particles
-    NOT_IMPL();
+    // we can use anorms.h from the sdk
+    // FIXME: needed elsehwere?
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4305)
+#endif
+    static const Vector3 normals[] = {
+#include "anorms.h"
+    };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
+    static Vector3 angularVelocities[Q_countof(normals)];
+    if (angularVelocities[0].x == 0.0f)
+    {
+        for (Vector3 &velocity : angularVelocities)
+        {
+            velocity = RandomVector(0, 2.55f);
+        }
+    }
+
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (int i = 0; i < Q_countof(normals); i++)
+    {
+        particle_t *particle = particleAllocate();
+        if (!particle)
+        {
+            break;
+        }
+
+        float sy, cy, sp, cp;
+        SinCos(clientTime * angularVelocities[i].x, sy, cy);
+        SinCos(clientTime * angularVelocities[i].y, sp, cp);
+
+        Vector3 forward{ cp * cy, cp * sy, -sp };
+
+        particle->die = clientTime + 0.01f;
+        particle->color = ParticleRamp1[0];
+        particle->packedColor = 0;
+        particle->type = pt_explode;
+        particle->ramp = 0;
+        particle->org = ent->origin + normals[i] * 64.0f + forward * 16.0f;
+        particle->vel = {};
+    }
 }
 
 static void R_FlickerParticles(float *org)
@@ -308,6 +384,25 @@ static void R_FlickerParticles(float *org)
     }
 }
 
+static particle_t *TracerParticle(const Vector3 &org, const Vector3 &vel, float life, short color, float length)
+{
+    particle_t *particle = particleAllocateTracer();
+    if (!particle)
+    {
+        return nullptr;
+    }
+
+    particle->die = g_engfuncs.GetClientTime() + life;
+    particle->color = color;
+    particle->packedColor = 255;
+    particle->type = pt_static;
+    particle->ramp = length;
+    particle->org = org;
+    particle->vel = vel;
+
+    return particle;
+}
+
 static void R_Implosion(float *end, float radius, int count, float life)
 {
     if (!g_state.active)
@@ -315,8 +410,20 @@ static void R_Implosion(float *end, float radius, int count, float life)
         return s_engineEfx.R_Implosion(end, radius, count, life);
     }
 
-    // uses particles
-    NOT_IMPL();
+    for (int i = 0; i < count; i++)
+    {
+        Vector3 offset;
+        offset.x = randomFloat(-radius, radius);
+        offset.y = randomFloat(-radius, radius);
+        offset.z = randomFloat(0, radius);
+
+        Vector3 start = Vector3{ end } + offset;
+        Vector3 velocity = offset * (-1.0f / life);
+        if (!TracerParticle(start, velocity, life, 4, tracerlength->value))
+        {
+            break;
+        }
+    }
 }
 
 static void R_LargeFunnel(float *org, int reverse)
@@ -326,8 +433,32 @@ static void R_LargeFunnel(float *org, int reverse)
         return s_engineEfx.R_LargeFunnel(org, reverse);
     }
 
-    // uses particles
-    NOT_IMPL();
+    Vector3 origin{ org };
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (float x = -256; x <= 256; x += 32)
+    {
+        for (float y = -256; y <= 256; y += 32)
+        {
+            particle_t *particle = particleAllocate();
+            if (!particle)
+            {
+                return;
+            }
+
+            Vector3 offset{ x, y, randomFloat(100, 800) };
+            Vector3 outer = origin + offset;
+            float speed = Q_max(64.0f, outer.z * 0.125f) + randomFloat(64, 128);
+            float life = VectorLength(offset) / speed;
+
+            particle->die = clientTime + life;
+            particle->color = 244;
+            particle->packedColor = 0;
+            particle->type = pt_static;
+            particle->org = reverse ? origin : outer;
+            particle->vel = offset * ((reverse ? 1.0f : -1.0f) / life);
+        }
+    }
 }
 
 static void R_LavaSplash(float *org)
@@ -337,8 +468,32 @@ static void R_LavaSplash(float *org)
         return s_engineEfx.R_LavaSplash(org);
     }
 
-    // uses particles
-    NOT_IMPL();
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (float y = -128; y < 128; y += 8)
+    {
+        for (float x = -128; x < 128; x += 8)
+        {
+            particle_t *particle = particleAllocate();
+            if (!particle)
+            {
+                return;
+            }
+
+            particle->die = clientTime + randomFloat(2.0f, 2.62f);
+            particle->color = static_cast<short>(randomInt(224, 231));
+            particle->packedColor = 0;
+            particle->type = pt_slowgrav;
+
+            Vector3 direction{ x + randomFloat(0, 7), y + randomFloat(0, 7), 256 };
+            particle->org.x = org[0] + direction.x;
+            particle->org.y = org[1] + direction.y;
+            particle->org.z = org[2] + randomFloat(0, 63);
+
+            VectorNormalize(direction);
+            particle->vel = direction * randomFloat(50, 113);
+        }
+    }
 }
 
 // engine's R_MuzzleFlash calls AppendTEntity directly, which won't work for us
@@ -386,6 +541,31 @@ static void R_MuzzleFlash(float *pos1, int type)
     }
 }
 
+static void ParticleLine(const Vector3 &start, const Vector3 &end, short color, float life)
+{
+    Vector3 direction = end - start;
+    float length = VectorLength(direction);
+    VectorNormalize(direction);
+
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (float distance = 0; distance <= length; distance += 2)
+    {
+        particle_t *particle = particleAllocate();
+        if (!particle)
+        {
+            break;
+        }
+
+        particle->die = clientTime + life;
+        particle->color = color;
+        particle->packedColor = 0;
+        particle->type = pt_static;
+        particle->org = start + direction * distance;
+        particle->vel = {};
+    }
+}
+
 static void R_ParticleBox(float *mins, float *maxs, unsigned char r, unsigned char g, unsigned char b, float life)
 {
     if (!g_state.active)
@@ -393,8 +573,31 @@ static void R_ParticleBox(float *mins, float *maxs, unsigned char r, unsigned ch
         return s_engineEfx.R_ParticleBox(mins, maxs, r, g, b, life);
     }
 
-    // uses particles
-    NOT_IMPL();
+    static constexpr int faces[][4] = {
+        { 4, 0, 2, 6 },
+        { 1, 0, 4, 5 },
+        { 2, 0, 1, 3 },
+        { 5, 7, 3, 1 },
+        { 3, 7, 6, 2 },
+        { 6, 7, 5, 4 }
+    };
+
+    Vector3 corners[8];
+    for (int i = 0; i < Q_countof(corners); i++)
+    {
+        corners[i].x = (i & 1) ? mins[0] : maxs[0];
+        corners[i].y = (i & 2) ? mins[1] : maxs[1];
+        corners[i].z = (i & 4) ? mins[2] : maxs[2];
+    }
+
+    short color = s_engineEfx.R_LookupColor(r, g, b);
+    for (const auto &face : faces)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            ParticleLine(corners[face[i]], corners[face[(i + 1) % 4]], color, life);
+        }
+    }
 }
 
 static void R_ParticleBurst(float *pos, int size, int color, float life)
@@ -404,8 +607,24 @@ static void R_ParticleBurst(float *pos, int size, int color, float life)
         return s_engineEfx.R_ParticleBurst(pos, size, color, life);
     }
 
-    // uses particles
-    NOT_IMPL();
+    float clientTime = g_engfuncs.GetClientTime();
+    float radius = static_cast<float>(size);
+
+    for (int i = 0; i < 1024; i++)
+    {
+        particle_t *particle = particleAllocate();
+        if (!particle)
+        {
+            break;
+        }
+
+        particle->color = static_cast<short>(color + randomInt(0, 10));
+        particle->packedColor = 0;
+        particle->type = pt_static;
+        particle->org = pos;
+        particle->vel = RandomVector(-radius, radius) * (1.0f / life);
+        particle->die = clientTime + life + randomFloat(-0.5f, 0.5f);
+    }
 }
 
 static void R_ParticleExplosion(float *org)
@@ -415,8 +634,29 @@ static void R_ParticleExplosion(float *org)
         return s_engineEfx.R_ParticleExplosion(org);
     }
 
-    // uses particles
-    NOT_IMPL();
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (int i = 0; i < 1024; i++)
+    {
+        particle_t *particle = particleAllocate();
+        if (!particle)
+        {
+            break;
+        }
+
+        particle->die = clientTime + 5.0f;
+        particle->color = ParticleRamp1[0];
+        particle->packedColor = 0;
+        particle->ramp = static_cast<float>(randomInt(0, 3));
+        particle->type = (i & 1) ? pt_explode : pt_explode2;
+
+        do
+        {
+            particle->vel = RandomVector(-512, 512);
+        } while (VectorLengthSquared(particle->vel) > 512.0f * 512.0f);
+
+        particle->org = Vector3{ org } + particle->vel * 0.25f;
+    }
 }
 
 static void R_ParticleExplosion2(float *org, int colorStart, int colorLength)
@@ -426,8 +666,24 @@ static void R_ParticleExplosion2(float *org, int colorStart, int colorLength)
         return s_engineEfx.R_ParticleExplosion2(org, colorStart, colorLength);
     }
 
-    // uses particles
-    NOT_IMPL();
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (int i = 0; i < 512; i++)
+    {
+        particle_t *particle = particleAllocate();
+        if (!particle)
+        {
+            break;
+        }
+
+        particle->die = clientTime + 0.3f;
+        particle->color = static_cast<short>(colorStart + i % colorLength);
+        particle->packedColor = 0;
+        particle->type = pt_blob;
+        particle->ramp = 0;
+        particle->org = Vector3{ org } + RandomVector(-16, 16);
+        particle->vel = RandomVector(-256, 256);
+    }
 }
 
 static void R_ParticleLine(float *start, float *end, unsigned char r, unsigned char g, unsigned char b, float life)
@@ -437,8 +693,7 @@ static void R_ParticleLine(float *start, float *end, unsigned char r, unsigned c
         return s_engineEfx.R_ParticleLine(start, end, r, g, b, life);
     }
 
-    // uses particles
-    NOT_IMPL();
+    ParticleLine(start, end, s_engineEfx.R_LookupColor(r, g, b), life);
 }
 
 static void R_RocketTrail(float *start, float *end, int type)
@@ -448,8 +703,118 @@ static void R_RocketTrail(float *start, float *end, int type)
         return s_engineEfx.R_RocketTrail(start, end, type);
     }
 
-    // uses particles
-    NOT_IMPL();
+    static int tracerCount;
+
+    Vector3 origin{ start };
+    Vector3 step = Vector3{ end } - origin;
+    float length = VectorLength(step);
+    VectorNormalize(step);
+
+    float spacing = 3.0f;
+    if (type >= 128)
+    {
+        type -= 128;
+        spacing = 1.0f;
+    }
+
+    Vector3 right, up;
+    if (type == 7)
+    {
+        spacing = 1.0f;
+        if (step.x == 0.0f && step.y == 0.0f)
+        {
+            right = { 1, 0, 0 };
+            up = { -step.z, 0, 0 };
+        }
+        else
+        {
+            right = Cross(step, { 0, 0, 1 });
+            VectorNormalize(right);
+            up = Cross(right, step);
+            VectorNormalize(up);
+        }
+    }
+
+    step *= spacing;
+
+    float clientTime = g_engfuncs.GetClientTime();
+
+    while (length > 0.0f)
+    {
+        particle_t *particle = particleAllocate();
+        if (!particle)
+        {
+            break;
+        }
+
+        particle->die = clientTime + 2.0f;
+        particle->packedColor = 0;
+        particle->org = origin;
+        particle->vel = {};
+
+        switch (type)
+        {
+        case 0:
+        case 1:
+        case 6:
+        {
+            int ramp = type == 1 ? randomInt(2, 5) : randomInt(0, 3);
+            particle->type = pt_fire;
+            particle->ramp = static_cast<float>(ramp);
+            particle->color = ParticleRamp3[ramp];
+            if (type != 6)
+            {
+                particle->org += RandomVector(-3, 3);
+            }
+            break;
+        }
+
+        case 2:
+        case 4:
+            particle->type = pt_grav;
+            particle->color = static_cast<short>(randomInt(67, type == 2 ? 74 : 70));
+            particle->org += RandomVector(-3, 3);
+            if (type == 4)
+            {
+                length -= 3.0f;
+            }
+            break;
+
+        case 3:
+        case 5:
+        {
+            particle->die = clientTime + 0.5f;
+            particle->type = pt_static;
+            particle->color = static_cast<short>((type == 3 ? 52 : 230) + ((tracerCount & 4) << 1));
+            tracerCount++;
+
+            float speed = (tracerCount & 1) ? 30.0f : -30.0f;
+            particle->vel.x = step.y * speed;
+            particle->vel.y = -step.x * speed;
+            break;
+        }
+
+        case 7:
+        {
+            float sine, cosine;
+            SinCos(static_cast<float>(randomInt(0, 65535)), sine, cosine);
+            float radius = static_cast<float>(randomInt(8, 16));
+
+            Vector3 offset = (right * sine + up * cosine) * radius;
+            particle->org += offset;
+            particle->vel = step * randomFloat(96, 111) - offset * 2.0f;
+
+            int ramp = randomInt(0, 3);
+            particle->type = pt_explode2;
+            particle->ramp = static_cast<float>(ramp);
+            particle->color = ParticleRamp3[ramp];
+            break;
+        }
+        }
+
+        origin += step;
+        length -= spacing;
+    }
 }
 
 static void R_RunParticleEffect(float *org, float *dir, int color, int count)
@@ -459,8 +824,36 @@ static void R_RunParticleEffect(float *org, float *dir, int color, int count)
         return s_engineEfx.R_RunParticleEffect(org, dir, color, count);
     }
 
-    // uses particles
-    NOT_IMPL();
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (int i = 0; i < count; i++)
+    {
+        particle_t *particle = particleAllocate();
+        if (!particle)
+        {
+            break;
+        }
+
+        particle->packedColor = 0;
+
+        if (count == 1024)
+        {
+            particle->die = clientTime + 5.0f;
+            particle->color = ParticleRamp1[0];
+            particle->ramp = static_cast<float>(randomInt(0, 3));
+            particle->type = (i & 1) ? pt_explode : pt_explode2;
+            particle->org = Vector3{ org } + RandomVector(-16, 16);
+            particle->vel = RandomVector(-256, 256);
+        }
+        else
+        {
+            particle->die = clientTime + randomFloat(0, 0.4f);
+            particle->color = static_cast<short>((color & ~7) + randomInt(0, 7));
+            particle->type = pt_slowgrav;
+            particle->org = Vector3{ org } + RandomVector(-8, 8);
+            particle->vel = Vector3{ dir } * 15.0f;
+        }
+    }
 }
 
 static void R_ShowLine(float *start, float *end)
@@ -470,8 +863,28 @@ static void R_ShowLine(float *start, float *end)
         return s_engineEfx.R_ShowLine(start, end);
     }
 
-    // uses particles
-    NOT_IMPL();
+    Vector3 origin{ start };
+    Vector3 direction = Vector3{ end } - origin;
+    float length = VectorLength(direction);
+    VectorNormalize(direction);
+
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (float distance = 0; distance < length; distance += 5)
+    {
+        particle_t *particle = particleAllocate();
+        if (!particle)
+        {
+            break;
+        }
+
+        particle->die = clientTime + 30.0f;
+        particle->color = 75;
+        particle->packedColor = 0;
+        particle->type = pt_static;
+        particle->org = origin + direction * distance;
+        particle->vel = {};
+    }
 }
 
 static void R_SparkStreaks(float *pos, int count, int velocityMin, int velocityMax)
@@ -538,8 +951,14 @@ static void R_UserTracerParticle(float *org, float *vel, float life, int colorIn
         return s_engineEfx.R_UserTracerParticle(org, vel, life, colorIndex, length, deathcontext, deathfunc);
     }
 
-    // uses particles
-    NOT_IMPL();
+    particle_t *particle = TracerParticle(org, vel, life, static_cast<short>(colorIndex), length);
+    if (!particle)
+    {
+        return;
+    }
+
+    particle->context = deathcontext;
+    particle->deathfunc = deathfunc;
 }
 
 static particle_t *R_TracerParticles(float *org, float *vel, float life)
@@ -549,21 +968,7 @@ static particle_t *R_TracerParticles(float *org, float *vel, float life)
         return s_engineEfx.R_TracerParticles(org, vel, life);
     }
 
-    particle_t *particle = particleAllocateTracer();
-    if (!particle)
-    {
-        return nullptr;
-    }
-
-    particle->die = g_engfuncs.GetClientTime() + life;
-    particle->color = 4;
-    particle->packedColor = 255;
-    particle->type = pt_static;
-    particle->ramp = tracerlength->value;
-    particle->org = org;
-    particle->vel = vel;
-
-    return particle;
+    return TracerParticle(org, vel, life, 4, tracerlength->value);
 }
 
 static void R_TeleportSplash(float *org)
@@ -573,8 +978,32 @@ static void R_TeleportSplash(float *org)
         return s_engineEfx.R_TeleportSplash(org);
     }
 
-    // uses particles
-    NOT_IMPL();
+    float clientTime = g_engfuncs.GetClientTime();
+
+    for (float x = -16; x < 16; x += 4)
+    {
+        for (float y = -16; y < 16; y += 4)
+        {
+            for (float z = -24; z < 32; z += 4)
+            {
+                particle_t *particle = particleAllocate();
+                if (!particle)
+                {
+                    return;
+                }
+
+                particle->die = clientTime + randomFloat(0.2f, 0.34f);
+                particle->color = static_cast<short>(randomInt(7, 14));
+                particle->packedColor = 0;
+                particle->type = pt_slowgrav;
+                particle->org = Vector3{ org } + Vector3{ x, y, z } + RandomVector(0, 3);
+
+                Vector3 direction{ y, x, z };
+                VectorNormalize(direction);
+                particle->vel = direction * randomFloat(50, 113);
+            }
+        }
+    }
 }
 
 static BEAM *R_BeamCirclePoints(int type, float *start, float *end, int modelIndex, float life, float width, float amplitude, float brightness, float speed, int startFrame, float framerate, float r, float g, float b)
@@ -584,8 +1013,25 @@ static BEAM *R_BeamCirclePoints(int type, float *start, float *end, int modelInd
         return s_engineEfx.R_BeamCirclePoints(type, start, end, modelIndex, life, width, amplitude, brightness, speed, startFrame, framerate, r, g, b);
     }
 
-    NOT_IMPL();
-    return {};
+    BEAM *beam = R_BeamLightning(start, end, modelIndex, life, width, amplitude, brightness, speed);
+    if (!beam)
+    {
+        return nullptr;
+    }
+
+    beam->type = type;
+    if (life == 0.0f)
+    {
+        beam->flags |= FBEAM_FOREVER;
+    }
+
+    beam->frameRate = framerate;
+    beam->frame = static_cast<float>(startFrame);
+    beam->r = r;
+    beam->g = g;
+    beam->b = b;
+
+    return beam;
 }
 
 static BEAM *R_BeamEntPoint(int startEnt, float *end, int modelIndex, float life, float width, float amplitude, float brightness, float speed, int startFrame, float framerate, float r, float g, float b)
@@ -642,8 +1088,44 @@ static BEAM *R_BeamEnts(int startEnt, int endEnt, int modelIndex, float life, fl
         return s_engineEfx.R_BeamEnts(startEnt, endEnt, modelIndex, life, width, amplitude, brightness, speed, startFrame, framerate, r, g, b);
     }
 
-    NOT_IMPL();
-    return {};
+    if (modelIndex < 0)
+    {
+        return nullptr;
+    }
+
+    bool forever = (life == 0.0f);
+
+    cl_entity_t *startEntity = beamGetBeamEntity(startEnt);
+    cl_entity_t *endEntity = beamGetBeamEntity(endEnt);
+    if (!startEntity || !endEntity || (!forever && (!startEntity->model || !endEntity->model)))
+    {
+        return nullptr;
+    }
+
+    BEAM *beam = beamAllocate();
+    if (!beam)
+    {
+        return nullptr;
+    }
+
+    beamSetup(*beam, Vector3{}, Vector3{}, modelIndex, life, width, amplitude, brightness, speed);
+
+    beam->flags = FBEAM_STARTENTITY | FBEAM_ENDENTITY;
+
+    if (forever)
+    {
+        beam->flags |= FBEAM_FOREVER;
+    }
+
+    beam->startEntity = startEnt;
+    beam->endEntity = endEnt;
+    beam->frameRate = framerate;
+    beam->frame = static_cast<float>(startFrame);
+    beam->r = r;
+    beam->g = g;
+    beam->b = b;
+
+    return beam;
 }
 
 static BEAM *R_BeamFollow(int startEnt, int modelIndex, float life, float width, float r, float g, float b, float brightness)
@@ -664,7 +1146,7 @@ static BEAM *R_BeamFollow(int startEnt, int modelIndex, float life, float width,
         return nullptr;
     }
 
-    beamSetup(*beam, Vector3{}, Vector3{}, modelIndex, life, width, life, brightness, brightness);
+    beamSetup(*beam, Vector3{}, Vector3{}, modelIndex, life, width, life, brightness, 1.0f);
 
     beam->type = TE_BEAMFOLLOW;
     beam->flags = FBEAM_STARTENTITY;
@@ -685,7 +1167,7 @@ static void R_BeamKill(int deadEntity)
         return s_engineEfx.R_BeamKill(deadEntity);
     }
 
-    NOT_IMPL();
+    beamKill(deadEntity);
 }
 
 static BEAM *R_BeamLightning(float *start, float *end, int modelIndex, float life, float width, float amplitude, float brightness, float speed)
@@ -695,8 +1177,20 @@ static BEAM *R_BeamLightning(float *start, float *end, int modelIndex, float lif
         return s_engineEfx.R_BeamLightning(start, end, modelIndex, life, width, amplitude, brightness, speed);
     }
 
-    NOT_IMPL();
-    return {};
+    if (modelIndex < 0)
+    {
+        return nullptr;
+    }
+
+    BEAM *beam = beamAllocate();
+    if (!beam)
+    {
+        return nullptr;
+    }
+
+    beamSetup(*beam, start, end, modelIndex, life, width, amplitude, brightness, speed);
+
+    return beam;
 }
 
 static BEAM *R_BeamPoints(float *start, float *end, int modelIndex, float life, float width, float amplitude, float brightness, float speed, int startFrame, float framerate, float r, float g, float b)
@@ -712,6 +1206,11 @@ static BEAM *R_BeamPoints(float *start, float *end, int modelIndex, float life, 
     }
 
     bool forever = (life == 0.0f);
+
+    if (!forever && beamCullPvs(start, end))
+    {
+        return nullptr;
+    }
 
     BEAM *beam = beamAllocate();
     if (!beam)
@@ -742,8 +1241,13 @@ static BEAM *R_BeamRing(int startEnt, int endEnt, int modelIndex, float life, fl
         return s_engineEfx.R_BeamRing(startEnt, endEnt, modelIndex, life, width, amplitude, brightness, speed, startFrame, framerate, r, g, b);
     }
 
-    NOT_IMPL();
-    return {};
+    BEAM *beam = R_BeamEnts(startEnt, endEnt, modelIndex, life, width, amplitude, brightness, speed, startFrame, framerate, r, g, b);
+    if (beam)
+    {
+        beam->type = TE_BEAMRING;
+    }
+
+    return beam;
 }
 
 static dlight_t *CL_AllocDlight(int k)
