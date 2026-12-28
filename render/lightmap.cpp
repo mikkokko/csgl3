@@ -40,14 +40,35 @@ static void CopyLightmapToAtlas(const gl3_fatsurface_t &surface, int style, Colo
     }
 }
 
-static void CopyLightmapsToAtlas(const gl3_fatsurface_t &surface, int x, int y, Color32 *atlas, int atlasWidth)
+static int FindOrAddGroup(std::vector<LightstyleGroup> &groups, const LightstyleGroup &group)
 {
-    int width = surface.lightmap_width;
+    for (int i = 0; i < (int)groups.size(); i++)
+    {
+        if (!memcmp(groups[i].styles, group.styles, sizeof(group.styles)))
+        {
+            return i;
+        }
+    }
 
+    groups.push_back(group);
+    return (int)groups.size() - 1;
+}
+
+static LightstyleGroup CopyLightmapsToAtlas(const gl3_fatsurface_t &surface, Color32 *atlas, int atlasWidth)
+{
+    // sort the styles reduce to the amount of groups
+    int layers[MAXLIGHTMAPS] = { 0, 1, 2, 3 };
+    std::sort(layers, layers + surface.style_count, [&](int a, int b) { return surface.styles[a] < surface.styles[b]; });
+
+    LightstyleGroup group;
+    memset(group.styles, NULL_LIGHTSTYLE, sizeof(group.styles));
     for (int i = 0; i < surface.style_count; i++)
     {
-        CopyLightmapToAtlas(surface, i, &atlas[y * atlasWidth + x + (width * i)], atlasWidth);
+        group.styles[i] = surface.styles[layers[i]];
+        CopyLightmapToAtlas(surface, layers[i], atlas + surface.lightmap_width * i, atlasWidth);
     }
+
+    return group;
 }
 
 static bool PackRectsToSize(LightmapRect *rects, int rectCount, int atlasWidth, int atlasHeight)
@@ -189,6 +210,12 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
     LightmapRect *rects = temp.Alloc<LightmapRect>(model->numsurfaces);
     GetSortedLightmapRects(model, rects, rectCount, pixelCount);
 
+    // FIXME: do we want to reserve group 0??? right now yes, since
+    // maps without lightmaps are still drawn with the lightmap shader...
+    std::vector<LightstyleGroup> groups(1);
+    memset(groups[0].styles, NULL_LIGHTSTYLE, sizeof(groups[0].styles));
+    std::vector<LightstyleGroup> originalGroups;
+
     int atlasWidth, atlasHeight;
     if (!PackRects(rects, rectCount, pixelCount, atlasWidth, atlasHeight))
     {
@@ -209,7 +236,12 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
         surface.lightmap_x = rect.x;
         surface.lightmap_y = rect.y;
 
-        CopyLightmapsToAtlas(surface, surface.lightmap_x, surface.lightmap_y, atlas, atlasWidth);
+        LightstyleGroup original;
+        memcpy(original.styles, surface.styles, sizeof(original.styles));
+        FindOrAddGroup(originalGroups, original);
+
+        LightstyleGroup group = CopyLightmapsToAtlas(surface, atlas + rect.y * atlasWidth + rect.x, atlasWidth);
+        surface.style_group = FindOrAddGroup(groups, group);
 
         float lightmap_width = (float)surface.lightmap_width / atlasWidth;
 
@@ -218,11 +250,18 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
             gl3_brushvert_t *vertex = &vertices[surface.firstvert + k];
 
             vertex->position.w = lightmap_width;
+            vertex->lightstyleGroup = (float)surface.style_group;
 
             vertex->lightmapTexCoord[0] = PACK_U16((float)(vertex->lightmapTexCoord[0] + (surface.lightmap_x * 16) + 8) / (atlasWidth * 16));
             vertex->lightmapTexCoord[1] = PACK_U16((float)(vertex->lightmapTexCoord[1] + (surface.lightmap_y * 16) + 8) / (atlasHeight * 16));
         }
     }
+
+    model->lightstyleGroupCount = (int)groups.size();
+    model->lightstyleGroups = memoryLevelAlloc<LightstyleGroup>(model->lightstyleGroupCount);
+    memcpy(model->lightstyleGroups, groups.data(), groups.size() * sizeof(LightstyleGroup));
+
+    g_engfuncs.Con_Printf("Lightstyle groups: %d original, %d sorted\n", (int)originalGroups.size(), model->lightstyleGroupCount - 1);
 
     return CreateLightmapTexture(atlas, atlasWidth, atlasHeight);
 }

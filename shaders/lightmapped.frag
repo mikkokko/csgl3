@@ -11,8 +11,8 @@ layout(binding = 2) uniform sampler2D u_detail;
 in vec3 fragPosition;
 in vec4 texCoord;
 
-in vec4 f_lightmapWeights;
-in float f_lightmapWidth;
+flat in vec4 f_lightmapWeights;
+flat in float f_lightmapWidth;
 
 in float f_fogFactor;
 
@@ -57,14 +57,30 @@ void main()
     diffuse.rgb *= detail * 2.0;
 #endif
 
-    vec3 lightmap = f_lightmapWeights[0] * texture(u_lightmap, texCoord.zw).rgb;
-
-#if defined(MULTI_STYLE)
+    vec4 weights = f_lightmapWeights;
+    vec2 lmTexCoord = texCoord.zw;
     vec2 uvOffset = vec2(f_lightmapWidth, 0.0);
-    lightmap += f_lightmapWeights[1] * texture(u_lightmap, texCoord.zw + uvOffset * 1.0).rgb;
-    lightmap += f_lightmapWeights[2] * texture(u_lightmap, texCoord.zw + uvOffset * 2.0).rgb;
-    lightmap += f_lightmapWeights[3] * texture(u_lightmap, texCoord.zw + uvOffset * 3.0).rgb;
-#endif
+    vec3 lightmap = vec3(0.0);
+
+    if (weights.x != 0.0)
+    {
+        lightmap += weights.x * textureLod(u_lightmap, lmTexCoord, 0.0).rgb;
+    }
+
+    if (weights.y != 0.0)
+    {
+        lightmap += weights.y * textureLod(u_lightmap, lmTexCoord + uvOffset, 0.0).rgb;
+    }
+
+    if (weights.z != 0.0)
+    {
+        lightmap += weights.z * textureLod(u_lightmap, lmTexCoord + uvOffset * 2.0, 0.0).rgb;
+    }
+
+    if (weights.w != 0.0)
+    {
+        lightmap += weights.w * textureLod(u_lightmap, lmTexCoord + uvOffset * 3.0, 0.0).rgb;
+    }
 
 #if defined(HAS_DLIGHTS)
     lightmap += AddDLights();

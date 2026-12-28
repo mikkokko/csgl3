@@ -32,12 +32,11 @@ const VertexFormat g_brushVertexFormat = MakeVertexFormat<gl3_brushvert_t>({
     { &gl3_brushvert_t::position },
     { &gl3_brushvert_t::texCoord },
     { &gl3_brushvert_t::lightmapTexCoord, true },
-    { &gl3_brushvert_t::styles }
+    { &gl3_brushvert_t::lightstyleGroup }
 });
 
 static constexpr const char *s_shaderDefines[] = {
     "ALPHA_TEST",
-    "MULTI_STYLE",
     "HAS_DLIGHTS",
     "DETAIL"
 };
@@ -50,7 +49,6 @@ static constexpr const char *s_shaderDefinesUnlit[] = {
 struct BrushShaderOptions
 {
     unsigned alphaTest;
-    unsigned multiStyle;
     unsigned hasDlights;
     unsigned detail;
 };
@@ -203,14 +201,8 @@ static gl3_texture_t *TextureAnimation(cl_entity_t *entity, gl3_texture_t *textu
     return texture;
 }
 
-// set when creating texture sorted draw lists (FIXME)
-static bool s_multiStyle;
-
 static void AddSurface_NoDecals(gl3_surface_t *surface)
 {
-    int flags = surface->flags;
-    s_multiStyle |= ((flags & SURF_MULTI_STYLE) != 0);
-
     gl3_texture_t *texture = surface->texture;
     if (texture)
     {
@@ -289,7 +281,6 @@ static void LinkLeaves()
     memset(s_surfaceVisBits, 0, (g_worldmodel->max_marksurface + 8) / 8);
 
     //int clipFlags = (1 << 4) - 1;
-    GL3_ASSERT(!s_multiStyle);
     TraverseTree_r(g_worldmodel->nodes);
 }
 
@@ -477,14 +468,10 @@ static void DrawAllSurfaces(cl_entity_t *entity, bool lightmapped, bool alphaTes
 {
     ShaderHandle shader;
 
-    bool multiStyle = s_multiStyle;
-    s_multiStyle = 0;
-
     if (lightmapped)
     {
         BrushShaderOptions options{};
         options.alphaTest = alphaTest;
-        options.multiStyle = multiStyle;
         options.hasDlights = (g_state.dlightCount > 0);
         options.detail = detailIsActive();
         shader = shaderSelect(s_shader, options);
@@ -558,7 +545,7 @@ static bool CullBrushModel(cl_entity_t *entity)
 
 // see if we can draw this submodel with the world batches
 // FIXME: precompute per-submodel texture flags
-// FIXME: duplicate ents??? SURF_MULTI_STYLE, MaxDecals...
+// FIXME: duplicate ents??? MaxDecals...
 static bool CanBatchBrushModel(cl_entity_t *entity)
 {
     if (!VectorIsZero(entity->origin) || !VectorIsZero(entity->angles))
@@ -638,8 +625,6 @@ static void LinkBrushModel(cl_entity_t *entity)
 
 static void LinkAndDrawBrushModel(cl_entity_t *entity, bool lightmapped, bool alphaTest)
 {
-    GL3_ASSERT(!s_multiStyle);
-
     LinkBrushModel(entity);
 
     // stupid hack for color rendermode
@@ -679,6 +664,7 @@ void brushDrawSolids(
 {
     // lightmap only used for solid brush entities
     commandBindTexture(1, GL_TEXTURE_2D, g_worldmodel->lightmap_texture);
+    commandBindTexture(3, GL_TEXTURE_BUFFER, g_state.lightstyleTexture);
 
     MapIndexBuffer(g_worldmodel->max_index_count + MaxDecalIndices);
 
@@ -723,8 +709,6 @@ void brushDrawSolids(
 
     // draw alpha tested stuff
     {
-        GL3_ASSERT(!s_multiStyle);
-
         TempMemoryScope temp;
         cl_entity_t **unbatched = temp.Alloc<cl_entity_t *>(alphaEntityCount);
         int unbatchedCount = 0;

@@ -541,7 +541,6 @@ static void LoadFaces(const goldsrc::model_t &engineModel, gl3_worldmodel_t &mod
                 style_count++;
             }
 
-            full->style_count = style_count;
             full->lightmap_data = reinterpret_cast<Color24 *>(source->samples);
         }
 
@@ -551,25 +550,7 @@ static void LoadFaces(const goldsrc::model_t &engineModel, gl3_worldmodel_t &mod
             full->styles[j] = NULL_LIGHTSTYLE;
         }
 
-#if 0
-        while (style_count > 1)
-        {
-            if (!IsEmpty(full, style_count - 1))
-            {
-                break;
-            }
-
-            full->styles[--style_count] = NULL_LIGHTSTYLE;
-        }
-#endif
-
         full->style_count = style_count;
-
-        // store style count in the thin surface
-        if (style_count > 1)
-        {
-            dest->flags |= SURF_MULTI_STYLE;
-        }
     }
 }
 
@@ -940,11 +921,8 @@ gl3_brushvert_t *internalBuildVertexBuffer(model_t *model, gl3_worldmodel_t *out
                 vertex_buffer[vert_offset + k].lightmapTexCoord[0] = STORE_U16(s - surface->texturemins[0]);
                 vertex_buffer[vert_offset + k].lightmapTexCoord[1] = STORE_U16(t - surface->texturemins[1]);
 
-                for (int style = 0; style < MAXLIGHTMAPS; style++)
-                {
-                    // use the clamped value from gl3_fatsurface_t
-                    vertex_buffer[vert_offset + k].styles[style] = full->styles[style];
-                }
+                // also gets set when building the lightmap
+                vertex_buffer[vert_offset + k].lightstyleGroup = 0;
             }
 
             vert_offset += surface->numedges;
@@ -1049,10 +1027,7 @@ void internalSurfaceDecals(gl3_worldmodel_t *model, int surfaceIndex)
             vertices[i].lightmapTexCoord[0] = PACK_U16((float)(vertices[i].lightmapTexCoord[0] + (fatsurface->lightmap_x * 16) + 8) / (model->lightmap_width * 16));
             vertices[i].lightmapTexCoord[1] = PACK_U16((float)(vertices[i].lightmapTexCoord[1] + (fatsurface->lightmap_y * 16) + 8) / (model->lightmap_height * 16));
 
-            for (int j = 0; j < MAXLIGHTMAPS; j++)
-            {
-                vertices[i].styles[j] = fatsurface->styles[j];
-            }
+            vertices[i].lightstyleGroup = (float)fatsurface->style_group;
         }
 
         if (vertexCount != 0)

@@ -11,10 +11,7 @@ enum
     SURF_BACK = (1 << 1),
     SURF_SKY = (1 << 2),
     SURF_WATER = (1 << 4),
-    SURF_SCROLL = (1 << 5),
-
-    // flags added by me
-    SURF_MULTI_STYLE = (1 << 30)
+    SURF_SCROLL = (1 << 5)
 };
 
 // must match the engine
@@ -92,6 +89,11 @@ struct gl3_surface_t
     gl3_plane_t *plane;
 };
 
+struct LightstyleGroup
+{
+    byte styles[MAXLIGHTMAPS];
+};
+
 // separate struct made for lightmap packing so
 // it doesn't depend on internal engine structures
 // also used by decal code when computing lightmap texcoords
@@ -104,6 +106,7 @@ struct gl3_fatsurface_t
     int lightmap_height;
     Color24 *lightmap_data;
     int style_count;
+    int style_group;
 
     // ugh... added for decals
     int lightmap_x, lightmap_y;
@@ -126,7 +129,7 @@ struct gl3_brushvert_t
     Vector4 position;
     Vector2 texCoord;
     uint16_t lightmapTexCoord[2];
-    uint8_t styles[4];
+    float lightstyleGroup;
 };
 
 struct gl3_worldmodel_t
@@ -151,6 +154,9 @@ struct gl3_worldmodel_t
 
     int numtextures;
     gl3_texture_t *textures;
+
+    int lightstyleGroupCount;
+    LightstyleGroup *lightstyleGroups;
 
     GLuint vertex_buffer;
 

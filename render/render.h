@@ -49,6 +49,8 @@ struct State
     Vector3 simOrigin;
 
     int dlightCount;
+    GLuint lightstyleTexture;
+    int lightstyleTexelBase;
 
     // actual fog switch, either triapi fog or water fog
     bool sceneHasFog;

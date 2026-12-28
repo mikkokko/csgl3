@@ -1,11 +1,11 @@
 ## What does this do?
 
-Replaces GoldSrc's late-90s renderer with an OpenGL 3.1+ (SM4+) shader pipeline. This allows for substantial performance gains while staying faithful to the original look of the game.
+Replaces GoldSrc's late-90s renderer with a more modern OpenGL 3.1 renderer. This allows for substantial performance gains while staying faithful to the original look of the game.
 
 ## Why use this?
 
 With stock maps and content, the original engine already runs well on almost any system. This project is aimed at situations where the stock renderer falls apart:
-- Heavy custom maps and models
+- High wpoly/epoly custom maps and models
 - Busy servers (high player counts, lots of entities and effects)
 - Older or low-end integrated GPUs, where CPU overhead tanks framerates
 
@@ -13,7 +13,7 @@ With stock maps and content, the original engine already runs well on almost any
 
 GoldSrc's OpenGL renderer was primarily written for late-90s hardware: immediate vertex submission, fixed-function pipeline, CPU skinning/lighting, constant state switches, and CPU lightmap rebuilds + uploads whenever lightstyles or dlights change. On any reasonably modern GPU, this becomes a huge bottleneck: most of the frame time is spent on CPU and driver overhead, and the GPU is left largely idle.
 
-OpenGL 3.1 is being targeted rather than newer OpenGL 4.x-era techniques (compute, bindless, persistent mapping, etc.). Hardware new enough to support those features can usually run the game well enough already, while older SM4 graphics chips (such as Intel Sandy Bridge) will benefit far more, and the same techniques work just as well on newer hardware.
+With OpenGL 3.1, a lot of computation can be done on the GPU (e.g. model skinning and lighting, lightstyle blending, and dlights).  OpenGL 3.1 is being targeted rather than newer OpenGL 4.x-era techniques (compute, bindless, persistent mapping, etc.). Hardware new enough to support those features can usually run the game well enough already, while older SM4 graphics chips (such as Intel Sandy Bridge) will benefit far more, and the same techniques work just as well on newer hardware.
 
 ## Benchmarks
 

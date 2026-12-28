@@ -62,8 +62,8 @@ struct FrameConstants
     float dlights[4][MAX_SHADER_LIGHTS]; // x,y,z,1/radius^2
     float dlightColors[3][MAX_SHADER_LIGHTS]; // r,g,b
 
-    // tightly packed!!! 8 bits per style
-    uint32_t lightstylesPacked[16];
+    int lightstyleTexelBase;
+    int padding[3];
 };
 
 // must match the shader
@@ -469,30 +469,19 @@ static Matrix4 SkyMatrix(const Vector3 &cameraPosition)
 // returns the dlight count for this frame
 static int UpdateFrameConstants(const Matrix4 &vmViewProjectionMatrix)
 {
-    FrameConstants frameConstants;
+    FrameConstants frameConstants{};
     frameConstants.viewProjectionMatrix = g_state.viewProjectionMatrix;
     frameConstants.skyMatrix = SkyMatrix(g_state.viewOrigin);
     frameConstants.vmViewProjectionMatrix = vmViewProjectionMatrix;
 
     frameConstants.cameraRightAndClientTime = { g_state.viewRight, g_engfuncs.GetClientTime() };
 
-    // FIXME: zero init maybe...
-    static_assert(sizeof(frameConstants.lightstylesPacked) == MAX_LIGHTSTYLES, "bruh");
-    memset(frameConstants.lightstylesPacked, 0, sizeof(frameConstants.lightstylesPacked));
-
-    for (int i = 0; i < MAX_LIGHTSTYLES; i++)
-    {
-        uint32_t v = static_cast<uint32_t>(g_lightstyles[i] * 118.0f + 0.5f);
-        frameConstants.lightstylesPacked[i >> 2] |= (v & 255u) << ((i & 3) << 3);
-    }
+    frameConstants.lightstyleTexelBase = g_state.lightstyleTexelBase;
 
     int numLights = 0;
 
     // the shader assumes this
     static_assert(MAX_SHADER_LIGHTS == 4, "bruh");
-
-    memset(frameConstants.dlights, 0, sizeof(frameConstants.dlights));
-    memset(frameConstants.dlightColors, 0, sizeof(frameConstants.dlightColors));
 
     for (int i = 0; i < MAX_DLIGHTS; i++)
     {
@@ -686,6 +675,23 @@ static void SetupView(const SceneParams &params)
     UpdateFogConstants();
 }
 
+static void UploadLightstyleGroups()
+{
+    GL3_ASSERT(g_worldmodel->lightstyleGroupCount > 0);
+    TexelSpan span = dynamicTextureData(g_worldmodel->lightstyleGroupCount);
+    g_state.lightstyleTexture = span.texture;
+    g_state.lightstyleTexelBase = span.texelOffset;
+
+    float *weights = static_cast<float *>(span.data);
+    for (int i = 0; i < g_worldmodel->lightstyleGroupCount; i++)
+    {
+        for (byte style : g_worldmodel->lightstyleGroups[i].styles)
+        {
+            *weights++ = g_lightstyles[style];
+        }
+    }
+}
+
 static void SceneRenderPass(const SceneParams &params, bool onlyClientDraw)
 {
     SetupViewport(params);
@@ -693,6 +699,12 @@ static void SceneRenderPass(const SceneParams &params, bool onlyClientDraw)
     entitySortTranslucents(params.origin);
 
     lightstyleUpdate();
+
+    // i guess we do this here...
+    if (!onlyClientDraw)
+    {
+        UploadLightstyleGroups();
+    }
 
     SetupView(params);
 
