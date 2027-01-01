@@ -17,7 +17,7 @@ With OpenGL 3.1, a lot of computation can be done on the GPU (e.g. model skinnin
 
 ## Benchmarks
 
-Timedemos on a low-end system:
+Rough measurements on vintage systems using timedemos of gameplay against bots.
 
 Specs: AMD A6-3620, Radeon HD 6530D\
 Settings: 1280x720, fullscreen, `-nofbo`\
@@ -30,7 +30,17 @@ Game build: 10210
 | chk_section | 29 | 126 | 4.3x |
 | de_safehouse_csgo | 51 | 131 | 2.6x |
 
-More powerful cards will show greater gains with the renderer, though you likely won't have issues running the game over 100 fps on simple maps with those.
+Specs: i5-2520M, HD Graphics 3000\
+Settings: 1920x1080, fullscreen, `-nofbo`\
+Game build: 8684
+
+| Level | Engine renderer | GL3 renderer | Speedup |
+|-|-:|-:|-:|
+| de_dust2 | 140 | 291 | 2.0x |
+| surf_cyberwave | 11 | 83 | 7.5x |
+| chk_section | 12 | 115 | 9.5x |
+| de_safehouse_csgo | 34 | 116 | 3.4x |
+| de_dust2_2020 | 25 | 151 | 6.0x |
 
 ## Requirements
 
