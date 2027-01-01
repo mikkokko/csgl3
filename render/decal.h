@@ -17,9 +17,6 @@ constexpr int MaxDecalIndices = MaxDecalVertices * 3;
 
 void decalInit();
 
-// queue decals associated with this surface for rendering
-void decalAddFromSurface(gl3_worldmodel_t *model, gl3_surface_t *surface);
-
 // draw the queued decals, called for each brush model
 // relies on state set by the brush renderer (shaders, etc.)
 int decalDrawAll(uint16_t *spanData, int spanOffsetBytes, int curIndexCount);

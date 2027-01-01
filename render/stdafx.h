@@ -24,7 +24,7 @@ public:
     Span() = default;
 
     template<int N>
-    Span(T (&data)[N])
+    constexpr Span(T (&data)[N])
         : m_data{ data }
         , m_size{ N }
     {

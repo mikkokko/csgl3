@@ -7,12 +7,6 @@
 namespace Render
 {
 
-static const VertexFormat s_vertexFormat = MakeVertexFormat<ImmediateVertex>({
-    { &ImmediateVertex::position },
-    { &ImmediateVertex::texCoord },
-    { &ImmediateVertex::color, true }
-});
-
 static constexpr const char *s_shaderDefines[] = {
     "ALPHA_TEST"
 };
@@ -29,11 +23,9 @@ static ShaderHandle s_program;
 struct ImmediateState
 {
     GLuint texture{};
-    uint16_t blendSrc{ GL_SRC_ALPHA };
-    uint16_t blendDst{ GL_ONE_MINUS_SRC_ALPHA };
-    GLboolean blendEnable{ GL_FALSE };
+    BlendMode blendMode{};
     GLboolean cullFace{ GL_TRUE };
-    GLboolean depthTest{ GL_TRUE };
+    DepthTest depthTest{};
     GLboolean depthMask{ GL_TRUE };
     bool fogEnable{ false };
 };
@@ -50,12 +42,11 @@ struct ImmediatePrimitive
 static bool ImmediateStateEqual(const ImmediateState &a, const ImmediateState &b)
 {
     return a.texture == b.texture
-        && a.blendEnable == b.blendEnable
+        && a.blendMode == b.blendMode
         && a.cullFace == b.cullFace
         && a.depthTest == b.depthTest
         && a.depthMask == b.depthMask
-        && a.fogEnable == b.fogEnable
-        && (!a.blendEnable || (a.blendSrc == b.blendSrc && a.blendDst == b.blendDst));
+        && a.fogEnable == b.fogEnable;
 }
 
 // worst case is all triangles
@@ -261,21 +252,15 @@ static void Flush()
 
     commandUseProgram(s_program);
 
-    commandBlendEnable(s_batchState.blendEnable);
-
-    if (s_batchState.blendEnable)
-    {
-        commandBlendFunc(s_batchState.blendSrc, s_batchState.blendDst);
-    }
-
+    commandBlendMode(s_batchState.blendMode);
     commandCullFace(s_batchState.cullFace);
     commandDepthTest(s_batchState.depthTest);
     commandDepthMask(s_batchState.depthMask);
     renderFogEnable(s_batchState.fogEnable);
 
-    commandBindTexture(0, GL_TEXTURE_2D, s_batchState.texture);
+    commandBindTexture(T_DIFFUSE, GL_TEXTURE_2D, s_batchState.texture);
 
-    commandBindVertexBuffer(vertexSpan.buffer, s_vertexFormat, baseVertex);
+    commandBindVertexBuffer(vertexSpan.buffer, VertexFormatImmediate, baseVertex);
 
     commandBindIndexBuffer(indexSpan.buffer);
 
@@ -330,27 +315,19 @@ void immediateDrawEnd()
     }
 
     // restore state... this is dumb but no other way currently
-    commandBlendEnable(GL_FALSE);
-    commandDepthTest(GL_TRUE);
+    commandBlendMode(BlendMode::Disable);
+    commandDepthTest(DepthTest::Less);
     commandDepthMask(GL_TRUE);
     commandCullFace(GL_TRUE);
 
     g_immediateActive = false;
 }
 
-void immediateBlendEnable(GLboolean enable)
+void immediateBlendMode(BlendMode mode)
 {
     GL3_ASSERT(g_immediateActive);
 
-    s_pendingState.blendEnable = enable ? GL_TRUE : GL_FALSE;
-}
-
-void immediateBlendFunc(GLenum sfactor, GLenum dfactor)
-{
-    GL3_ASSERT(g_immediateActive);
-
-    s_pendingState.blendSrc = static_cast<uint16_t>(sfactor);
-    s_pendingState.blendDst = static_cast<uint16_t>(dfactor);
+    s_pendingState.blendMode = mode;
 }
 
 void immediateCullFace(GLboolean enable)
@@ -360,11 +337,11 @@ void immediateCullFace(GLboolean enable)
     s_pendingState.cullFace = enable;
 }
 
-void immediateDepthTest(GLboolean enable)
+void immediateDepthTest(DepthTest test)
 {
     GL3_ASSERT(g_immediateActive);
 
-    s_pendingState.depthTest = enable;
+    s_pendingState.depthTest = test;
 }
 
 void immediateDepthMask(GLboolean flag)

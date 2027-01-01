@@ -4,7 +4,6 @@
 namespace Render
 {
 
-void beamInit();
 void beamClear();
 
 BEAM *beamAllocate();

@@ -375,8 +375,7 @@ static void DrawTracers(float frametime)
     float gravity = g_state.movevars->gravity * frametime;
     float camSide = Dot(g_state.viewOrigin, g_state.viewForward);
 
-    immediateBlendEnable(GL_TRUE);
-    immediateBlendFunc(GL_ONE, GL_ONE);
+    immediateBlendMode(BlendMode::One_One);
     immediateDepthMask(GL_FALSE);
 
     immediateCullFace(GL_FALSE);
@@ -542,8 +541,7 @@ static void DrawParticles(float frametime)
 
     immediateBindTexture(s_particleTexture);
 
-    immediateBlendEnable(GL_TRUE);
-    immediateBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    immediateBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
 
     immediateBegin(GL_QUADS);
 

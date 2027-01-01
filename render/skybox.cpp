@@ -127,26 +127,16 @@ void skyboxUpdate(const char (&skyboxName)[32])
     }
 }
 
-bool skyboxDrawBegin()
+void skyboxDrawBegin()
 {
-    if (!s_skyboxLoaded)
-    {
-        return false;
-    }
-
     commandUseProgram(s_shader);
-
-    commandBindTexture(0, GL_TEXTURE_CUBE_MAP, s_texture);
-
-    commandDepthFunc(GL_LEQUAL);
-
-    return true;
+    commandBindTexture(T_DIFFUSE, GL_TEXTURE_CUBE_MAP, s_skyboxLoaded ? s_texture : 0);
+    commandDepthTest(DepthTest::LessEqual);
 }
 
 void skyboxDrawEnd()
 {
-    GL3_ASSERT(s_skyboxLoaded);
-    commandDepthFunc(GL_LESS);
+    commandDepthTest(DepthTest::Less);
 }
 
 }

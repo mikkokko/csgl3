@@ -104,7 +104,7 @@ void entityDrawViewmodel(int drawFlags)
         // FIXME: bullshit!!! what was the proper way to get local player info???
         int playerNum = g_engfuncs.GetLocalPlayer()->index - 1;
         player_info_t *playerInfo = g_engineStudio.PlayerInfo(playerNum);
-        viewmodel->curstate.colormap = ((playerInfo->topcolor & 0xff) | ((playerInfo->bottomcolor << 8) & 0xff));
+        viewmodel->curstate.colormap = (playerInfo->topcolor & 0xFF) | ((playerInfo->bottomcolor & 0xFF) << 8);
 
         internalUpdateViewmodelAnimation(viewmodel);
 

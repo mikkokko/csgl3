@@ -123,15 +123,6 @@ inline uint16_t PACK_U16(float flt)
     return (uint16_t)(Lerp(0, UINT16_MAX, flt));
 }
 
-struct gl3_brushvert_t
-{
-    // lightmap width is stored in a_position.w
-    Vector4 position;
-    Vector2 texCoord;
-    uint16_t lightmapTexCoord[2];
-    float lightstyleGroup;
-};
-
 struct gl3_worldmodel_t
 {
     // engine equivalent of this model
@@ -173,9 +164,6 @@ struct gl3_worldmodel_t
     // max surface index stored in leaf marksurfacesd
     int max_marksurface;
 };
-
-// for sky and friends
-extern const VertexFormat g_brushVertexFormat;
 
 extern gl3_worldmodel_t g_worldmodel_static;
 #define g_worldmodel (&(g_worldmodel_static))

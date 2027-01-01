@@ -197,12 +197,6 @@ GLuint textureAllocateAndBind(GLenum target, const char *name, bool mipmapped)
 
 GLuint textureLoad2D(const char *path, bool mipmapped, bool gamma)
 {
-    GLuint texture = textureAllocateAndBind(GL_TEXTURE_2D, path, mipmapped);
-    if (!texture)
-    {
-        return 0;
-    }
-
     int fileSize;
     byte *file = g_engfuncs.COM_LoadFile(const_cast<char *>(path), 5, &fileSize);
     if (!file)
@@ -216,6 +210,13 @@ GLuint textureLoad2D(const char *path, bool mipmapped, bool gamma)
 
     if (!data)
     {
+        return 0;
+    }
+
+    GLuint texture = textureAllocateAndBind(GL_TEXTURE_2D, path, mipmapped);
+    if (!texture)
+    {
+        stbi_image_free(data);
         return 0;
     }
 
@@ -239,7 +240,6 @@ GLuint textureLoad2D(const char *path, bool mipmapped, bool gamma)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 
     stbi_image_free(data);
-
     return texture;
 }
 

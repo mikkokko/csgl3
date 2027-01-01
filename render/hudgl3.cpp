@@ -121,11 +121,7 @@ static void DrawRenderHud(int screenWidth)
         g_engfuncs.pfnDrawString(screenWidth - 256, yoffset, string, red, green, blue);
         yoffset += 16;
 
-        Q_sprintf(string, "Command buffer size %d", g_state.commandBufferSize);
-        g_engfuncs.pfnDrawString(screenWidth - 256, yoffset, string, red, green, blue);
-        yoffset += 16;
-
-        Q_sprintf(string, "Uniform binds %d (%d skipped)", g_state.uniformBindCount, g_state.uniformBindSkipCount);
+        Q_sprintf(string, "Uniform uploads %d (%d skipped)", g_state.uniformUploadCount, g_state.uniformUploadSkipCount);
         g_engfuncs.pfnDrawString(screenWidth - 256, yoffset, string, red, green, blue);
     }
 #endif

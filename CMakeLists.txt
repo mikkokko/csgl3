@@ -100,6 +100,8 @@ set(SHADER_DIR ${CMAKE_CURRENT_LIST_DIR}/shaders)
 file(GLOB SHADER_SOURCES ${SHADER_DIR}/*.vert ${SHADER_DIR}/*.frag)
 set(SHADER_SOURCES_FILE ${CMAKE_CURRENT_BINARY_DIR}/shader_sources.inl)
 
+file(GLOB SHADER_INCS ${SHADER_DIR}/*.glsl ${SHADER_DIR}/*.h)
+
 target_compile_definitions(render PRIVATE
     SHADER_PATH="${SHADER_DIR}"
     SHADER_SOURCES_FILE="${SHADER_SOURCES_FILE}")
@@ -107,7 +109,7 @@ target_compile_definitions(render PRIVATE
 add_custom_command(
     OUTPUT ${SHADER_SOURCES_FILE}
     COMMAND shaderembed ${SHADER_SOURCES} > ${SHADER_SOURCES_FILE}
-    DEPENDS shaderembed ${SHADER_SOURCES} ${SHADER_DIR}/common.glsl ${SHADER_DIR}/shader_common.h
+    DEPENDS shaderembed ${SHADER_SOURCES} ${SHADER_INCS}
     VERBATIM)
 
 target_sources(render PRIVATE ${SHADER_SOURCES_FILE})

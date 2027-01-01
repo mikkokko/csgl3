@@ -4,18 +4,6 @@
 namespace Render
 {
 
-// FIXME: get rid of this? probably not
-enum class UniformBlock
-{
-    Frame,
-    Fog,
-    Model,
-    Texture,
-    Count
-};
-
-constexpr int MaxUniformBlocks = static_cast<int>(UniformBlock::Count);
-
 // FIXME: unfuck
 // NOTE: used by shaderembed
 enum class UboType
@@ -50,11 +38,10 @@ struct FlatBlock
 {
     int firstUniform; // index into g_flatUniforms
     int uniformCount;
-    unsigned sequence; // draw time dirtiness checks
 };
 
 extern GLuint g_shaderPrograms[MaxShaderPrograms];
-extern FlatBlock g_shaderFlatBlocks[MaxShaderPrograms][MaxUniformBlocks];
+extern FlatBlock g_shaderFlatBlocks[MaxShaderPrograms][CB_COUNT];
 extern const FlatUniform *g_flatUniforms;
 
 void shaderInit();

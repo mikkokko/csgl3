@@ -27,6 +27,14 @@ struct TexelSpan
     void* data;
 };
 
+// with ubos, indexes into g_uboSpans
+// with flattened ubos, offset into g_flatUboData
+using UniformHandle = uint32_t;
+
+// per frame... so we don't need to store buffer+offset+size to describe uniform data
+// NOTE: need to do -1 when indexing with handle (bruh), zero reserved for no binding
+extern std::vector<UniformSpan> g_uboSpans;
+
 // used when the implementation doesn't support constant buffers,
 // the constant data gets copied to corresponding registers from here
 extern uint8_t g_flatUboData[];
@@ -45,7 +53,7 @@ void dynamicIndexDataEnd(int actualIndexCount, int indexSize);
 TexelSpan dynamicTextureData(int texelCount);
 
 // shadows last uploaded uniform data per block so identical uploads reuse the same range
-UniformSpan dynamicUniformData(UniformBlock block, const void *data, int size);
+UniformHandle dynamicUniformData(int block, const void *data, int size);
 
 template<typename VertexType>
 BufferSpanT<VertexType> dynamicVertexDataBegin(int maxVertexCount)

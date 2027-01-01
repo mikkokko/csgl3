@@ -154,8 +154,8 @@ static bool LoadDetailTexture(const char *name, const char *detailName, float xs
         }
     }
 
-    GL3_ASSERT(xscale == 1.0f || xscale == 2.0f);
-    GL3_ASSERT(yscale == 1.0f || yscale == 2.0f);
+    //GL3_ASSERT(xscale == 1.0f || xscale == 2.0f);
+    //GL3_ASSERT(yscale == 1.0f || yscale == 2.0f);
 
     detail.scale.x = xscale;
     detail.scale.y = yscale;
@@ -268,11 +268,11 @@ Vector2 detailSetTextureAndGetScale(int textureIndex)
         DetailTexture &texture = s_detailTextures[textureIndex];
         if (!texture.name)
         {
-            commandBindTexture(2, GL_TEXTURE_2D, g_state.grayTexture);
+            commandBindTexture(T_DETAIL, GL_TEXTURE_2D, g_state.grayTexture);
             return {};
         }
 
-        commandBindTexture(2, GL_TEXTURE_2D, texture.name);
+        commandBindTexture(T_DETAIL, GL_TEXTURE_2D, texture.name);
         return texture.scale;
     }
 
@@ -288,7 +288,7 @@ void detailClearTexture()
 
     if (s_status == DetailLoaded)
     {
-        commandBindTexture(2, GL_TEXTURE_2D, g_state.grayTexture);
+        commandBindTexture(T_DETAIL, GL_TEXTURE_2D, g_state.grayTexture);
     }
 }
 

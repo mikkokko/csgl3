@@ -2,19 +2,14 @@
 #ifndef IMMEDIATE_H
 #define IMMEDIATE_H
 
+#include "commandbuffer.h"
+
 namespace Render
 {
 
 // 16 bit indices, so this should be 65536, but have it at 65535
 // so we can have ImmediatePrimitive::vertexCount as an uint16 without overflow woes
 constexpr int MaxImmediateVertices = UINT16_MAX;
-
-struct ImmediateVertex
-{
-    Vector3 position;
-    Vector2 texCoord;
-    uint8_t color[4];
-};
 
 // exposed here so we can inline the hot functions
 struct ImmediateVertexState
@@ -35,10 +30,9 @@ void immediateInit();
 void immediateDrawStart(bool alphaTest);
 void immediateDrawEnd();
 
-void immediateBlendEnable(GLboolean enable);
-void immediateBlendFunc(GLenum sfactor, GLenum dfactor);
+void immediateBlendMode(BlendMode mode);
 void immediateCullFace(GLboolean enable);
-void immediateDepthTest(GLboolean enable);
+void immediateDepthTest(DepthTest test);
 void immediateDepthMask(GLboolean flag);
 void immediateFogEnable(bool enable);
 

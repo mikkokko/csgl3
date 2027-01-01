@@ -7,7 +7,7 @@ layout(location = 1) in vec2 a_texCoord;
 layout(location = 2) in vec2 a_lightmapTexCoord;
 layout(location = 3) in float a_lightstyleGroup;
 
-layout(binding = 3) uniform samplerBuffer u_lightstyleGroups;
+layout(binding = T_VERTEX) uniform samplerBuffer u_lightstyleGroups;
 
 out vec3 fragPosition;
 out vec4 texCoord;

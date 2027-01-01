@@ -27,11 +27,6 @@ static float s_noise[NoiseCount + 1];
 constexpr int RingNoiseRepeats = 8;
 constexpr int MaxRingSegments = NoiseCount * RingNoiseRepeats;
 
-void beamInit()
-{
-    // nothing currently
-}
-
 void beamClear()
 {
     memset(s_beams, 0, sizeof(s_beams));

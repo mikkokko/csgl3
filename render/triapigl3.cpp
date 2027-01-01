@@ -44,25 +44,22 @@ static void RenderMode(int mode)
     switch (mode)
     {
     case kRenderNormal:
-        immediateBlendEnable(GL_FALSE);
+        immediateBlendMode(BlendMode::Disable);
         immediateDepthMask(GL_TRUE);
         break;
 
     case kRenderTransColor:
     case kRenderTransTexture:
-        immediateBlendEnable(GL_TRUE);
-        immediateBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        immediateBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
         break;
 
     case kRenderTransAlpha:
-        immediateBlendEnable(GL_TRUE);
-        immediateBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        immediateBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
         immediateDepthMask(GL_FALSE);
         break;
 
     case kRenderTransAdd:
-        immediateBlendEnable(GL_TRUE);
-        immediateBlendFunc(GL_ONE, GL_ONE);
+        immediateBlendMode(BlendMode::One_One);
         immediateDepthMask(GL_FALSE);
         break;
 

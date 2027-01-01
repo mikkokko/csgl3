@@ -28,13 +28,6 @@ struct BrushTextureConstants
     int padding;
 };
 
-const VertexFormat g_brushVertexFormat = MakeVertexFormat<gl3_brushvert_t>({
-    { &gl3_brushvert_t::position },
-    { &gl3_brushvert_t::texCoord },
-    { &gl3_brushvert_t::lightmapTexCoord, true },
-    { &gl3_brushvert_t::lightstyleGroup }
-});
-
 static constexpr const char *s_shaderDefines[] = {
     "ALPHA_TEST",
     "HAS_DLIGHTS",
@@ -145,7 +138,7 @@ static void DrawIndexBuffer(int baseVertex)
     GL3_ASSERT(indexCount > 0);
 
     // bind here for the base vertex
-    commandBindVertexBuffer(g_worldmodel->vertex_buffer, g_brushVertexFormat, baseVertex);
+    commandBindVertexBuffer(g_worldmodel->vertex_buffer, VertexFormatBrush, baseVertex);
 
     int byteOffset = s_indexSpan.byteOffset + (s_indexLastDraw * sizeof(uint16_t));
     commandDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_SHORT, byteOffset);
@@ -316,14 +309,14 @@ static float ScrollAmount(cl_entity_t *entity, gl3_texture_t *texture)
 static void SetTextureConstants(const Vector2 &detailScale, float scroll)
 {
     BrushTextureConstants constants{ detailScale, scroll, 0 };
-    commandSetUniformData(UniformBlock::Texture, &constants, sizeof(constants));
+    commandSetUniformData(CB_TEXTURE, &constants, sizeof(constants));
 }
 
 static void DrawSurfaces(cl_entity_t *entity, GLuint textureOverride)
 {
     if (textureOverride)
     {
-        commandBindTexture(0, GL_TEXTURE_2D, textureOverride);
+        commandBindTexture(T_DIFFUSE, GL_TEXTURE_2D, textureOverride);
 
         // i guess we need to set these... textureOverride can only be white
         SetTextureConstants({ 0, 0 }, 0.0f);
@@ -355,7 +348,7 @@ static void DrawSurfaces(cl_entity_t *entity, GLuint textureOverride)
         {
             gl3_texture_t *animated = TextureAnimation(entity, texture);
             GLuint textureName = animated->gl_texturenum;
-            commandBindTexture(0, GL_TEXTURE_2D, textureName);
+            commandBindTexture(T_DIFFUSE, GL_TEXTURE_2D, textureName);
 
             // FIXME: does the detail texture follow the "animated" texture?
             int textureIndex = (int)(animated - g_worldmodel->textures);
@@ -380,7 +373,7 @@ static void DrawWaterSurfaces(cl_entity_t *entity, GLuint textureOverride)
 {
     if (textureOverride)
     {
-        commandBindTexture(0, GL_TEXTURE_2D, textureOverride);
+        commandBindTexture(T_DIFFUSE, GL_TEXTURE_2D, textureOverride);
     }
 
     waterDrawBegin();
@@ -406,7 +399,7 @@ static void DrawWaterSurfaces(cl_entity_t *entity, GLuint textureOverride)
         if (!textureOverride)
         {
             GLuint textureName = TextureAnimation(entity, texture)->gl_texturenum;
-            commandBindTexture(0, GL_TEXTURE_2D, textureName);
+            commandBindTexture(T_DIFFUSE, GL_TEXTURE_2D, textureName);
         }
 
         for (int j = 0; j < texture->numdrawsurfaces; j++)
@@ -430,11 +423,7 @@ static void DrawWaterSurfaces(cl_entity_t *entity, GLuint textureOverride)
 
 static void DrawSkySurfaces()
 {
-    if (!skyboxDrawBegin())
-    {
-        // nothing to draw
-        return;
-    }
+    skyboxDrawBegin();
 
     for (int i = 0; i < g_worldmodel->numtextures; i++)
     {
@@ -653,7 +642,7 @@ static void SetupConstantBuffer(cl_entity_t *entity, const Vector4 &renderColor)
 
     constants.renderColor = renderColor;
 
-    commandSetUniformData(UniformBlock::Model, &constants, sizeof(constants));
+    commandSetUniformData(CB_MODEL, &constants, sizeof(constants));
 }
 
 void brushDrawSolids(
@@ -663,8 +652,8 @@ void brushDrawSolids(
     int alphaEntityCount)
 {
     // lightmap only used for solid brush entities
-    commandBindTexture(1, GL_TEXTURE_2D, g_worldmodel->lightmap_texture);
-    commandBindTexture(3, GL_TEXTURE_BUFFER, g_state.lightstyleTexture);
+    commandBindTexture(T_LIGHTMAP, GL_TEXTURE_2D, g_worldmodel->lightmap_texture);
+    commandBindTexture(T_VERTEX, GL_TEXTURE_BUFFER, g_state.lightstyleTexture);
 
     MapIndexBuffer(g_worldmodel->max_index_count + MaxDecalIndices);
 
@@ -764,22 +753,19 @@ static void SetBlendingAndGetColor(cl_entity_t *entity, Vector4 &renderColor, fl
     {
     case kRenderTransTexture:
         renderColor = { 1, 1, 1, a };
-        commandBlendEnable(GL_TRUE);
-        commandBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        commandBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
         commandDepthMask(GL_FALSE);
         break;
 
     case kRenderTransAdd:
         renderColor = { a, a, a, 1 };
-        commandBlendEnable(GL_TRUE);
-        commandBlendFunc(GL_ONE, GL_ONE);
+        commandBlendMode(BlendMode::One_One);
         commandDepthMask(GL_FALSE);
         break;
 
     case kRenderTransColor:
         renderColor = { r, g, b, a };
-        commandBlendEnable(GL_TRUE);
-        commandBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        commandBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
         commandDepthMask(GL_FALSE);
         break;
 
@@ -787,7 +773,7 @@ static void SetBlendingAndGetColor(cl_entity_t *entity, Vector4 &renderColor, fl
         // wtf? this will render incorrectly
         GL3_ASSERT(false);
         renderColor = { 1, 1, 1, 1 };
-        commandBlendEnable(GL_FALSE);
+        commandBlendMode(BlendMode::Disable);
         commandDepthMask(GL_TRUE);
         break;
     }
@@ -816,7 +802,7 @@ void brushDrawTranslucent(cl_entity_t *entity, float blend)
 void brushEndTranslucents()
 {
     // might leave blending enabled and depth mask disabled so check it here
-    commandBlendEnable(GL_FALSE);
+    commandBlendMode(BlendMode::Disable);
     commandDepthMask(GL_TRUE);
 }
 

@@ -29,7 +29,6 @@ void spriteBegin(bool alphaBlend)
     s_alphaBlend = alphaBlend;
 
     immediateDrawStart(true);
-    immediateBlendEnable(alphaBlend);
 }
 
 void spriteEnd()
@@ -179,29 +178,29 @@ static void SetRendermode(int rendermode)
     switch (rendermode)
     {
     case kRenderTransAdd:
-        immediateBlendFunc(GL_ONE, GL_ONE);
-        immediateDepthTest(GL_TRUE);
+        immediateBlendMode(BlendMode::One_One);
+        immediateDepthTest(DepthTest::Less);
         immediateDepthMask(GL_FALSE);
         immediateFogEnable(false);
         break;
 
     case kRenderGlow:
-        immediateBlendFunc(GL_ONE, GL_ONE);
-        immediateDepthTest(GL_FALSE);
+        immediateBlendMode(BlendMode::One_One);
+        immediateDepthTest(DepthTest::Disable);
         immediateDepthMask(GL_FALSE);
         immediateFogEnable(false);
         break;
 
     case kRenderTransAlpha:
-        immediateBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        immediateDepthTest(GL_TRUE);
+        immediateBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
+        immediateDepthTest(DepthTest::Less);
         immediateDepthMask(GL_FALSE);
         immediateFogEnable(true);
         break;
 
     default:
-        immediateBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        immediateDepthTest(GL_TRUE);
+        immediateBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
+        immediateDepthTest(DepthTest::Less);
         immediateDepthMask(GL_TRUE);
         immediateFogEnable(true);
         break;

@@ -1,10 +1,10 @@
 #include "common.glsl"
 #include "brush_common.glsl"
 
-layout(binding = 0) uniform sampler2D u_texture;
+layout(binding = T_DIFFUSE) uniform sampler2D u_texture;
 
 #if defined(DETAIL)
-layout(binding = 2) uniform sampler2D u_detail;
+layout(binding = T_DETAIL) uniform sampler2D u_detail;
 #endif
 
 in vec2 texCoord;

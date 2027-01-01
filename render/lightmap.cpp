@@ -214,7 +214,6 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
     // maps without lightmaps are still drawn with the lightmap shader...
     std::vector<LightstyleGroup> groups(1);
     memset(groups[0].styles, NULL_LIGHTSTYLE, sizeof(groups[0].styles));
-    std::vector<LightstyleGroup> originalGroups;
 
     int atlasWidth, atlasHeight;
     if (!PackRects(rects, rectCount, pixelCount, atlasWidth, atlasHeight))
@@ -236,10 +235,6 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
         surface.lightmap_x = rect.x;
         surface.lightmap_y = rect.y;
 
-        LightstyleGroup original;
-        memcpy(original.styles, surface.styles, sizeof(original.styles));
-        FindOrAddGroup(originalGroups, original);
-
         LightstyleGroup group = CopyLightmapsToAtlas(surface, atlas + rect.y * atlasWidth + rect.x, atlasWidth);
         surface.style_group = FindOrAddGroup(groups, group);
 
@@ -260,8 +255,6 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
     model->lightstyleGroupCount = (int)groups.size();
     model->lightstyleGroups = memoryLevelAlloc<LightstyleGroup>(model->lightstyleGroupCount);
     memcpy(model->lightstyleGroups, groups.data(), groups.size() * sizeof(LightstyleGroup));
-
-    g_engfuncs.Con_Printf("Lightstyle groups: %d original, %d sorted\n", (int)originalGroups.size(), model->lightstyleGroupCount - 1);
 
     return CreateLightmapTexture(atlas, atlasWidth, atlasHeight);
 }

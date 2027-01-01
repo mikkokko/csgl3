@@ -15,8 +15,6 @@ enum class StudioPass
 	Viewmodel
 };
 
-extern const VertexFormat g_studioVertexFormat;
-
 void studioRenderInit();
 
 void studioBeginModels(StudioPass pass);

@@ -18,7 +18,6 @@ static bool s_overbright;
 
 byte g_gammaTextureTable[256];
 byte g_gammaLinearTable[256];
-static byte s_gammaLightTable[256];
 
 static void OnVariableChanged()
 {
@@ -35,9 +34,6 @@ static void OnVariableChanged()
     s_overbright = overbright;
 
     float invgamma = 1.0f / gamma;
-    // need to clamp before squaring to match the engine
-    float clampedBrightness = Q_clamp(brightness, 0.0f, 1.0f);
-    float brighten = 0.125f - clampedBrightness * clampedBrightness * 0.075f;
 
     for (int i = 0; i < 256; i++)
     {
@@ -53,24 +49,6 @@ static void OnVariableChanged()
             float linear = powf(f, gamma) * 255.0f;
             linear = Q_clamp(linear, 0.0f, 255.0f);
             g_gammaLinearTable[i] = static_cast<byte>(linear);
-        }
-
-        {
-            float light = powf(f, lightgamma);
-            light *= Q_max(brightness, 1.0f);
-
-            if (light > brighten)
-            {
-                light = 0.125f + ((light - brighten) / (1.0f - brighten)) * 0.875f;
-            }
-            else
-            {
-                light = (light / brighten) * 0.125f;
-            }
-
-            light = powf(light, 1.0f / gamma) * 255.0f;
-            light = Q_clamp(light, 0.0f, 255.0f);
-            s_gammaLightTable[i] = static_cast<byte>(light);
         }
     }
 

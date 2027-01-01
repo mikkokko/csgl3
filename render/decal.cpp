@@ -16,8 +16,6 @@ struct DrawnDecal
     int vertexCount;
 };
 
-static cvar_t *gl_polyoffset;
-
 static int s_decalCount;
 static DrawnDecal s_decals[MaxDecals];
 
@@ -26,7 +24,7 @@ static BufferSpanT<gl3_brushvert_t> s_vertexSpan;
 
 void decalInit()
 {
-    gl_polyoffset = g_engfuncs.pfnGetCvarPointer("gl_polyoffset");
+    // nothing for now... can remove later
 }
 
 void decalAdd(GLuint textureName, const gl3_brushvert_t *vertices, int vertexCount)
@@ -73,13 +71,12 @@ int decalDrawAll(uint16_t *spanData, int spanOffsetBytes, int curIndexCount)
     dynamicVertexDataEnd<gl3_brushvert_t>(s_vertexCount);
     s_vertexCount = 0;
 
-    commandBindVertexBuffer(s_vertexSpan.buffer, g_brushVertexFormat, baseVertex);
+    commandBindVertexBuffer(s_vertexSpan.buffer, VertexFormatBrush, baseVertex);
     s_vertexSpan.buffer = 0;
 
-    commandBlendEnable(GL_TRUE);
-    commandBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    commandBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
     commandDepthMask(GL_FALSE);
-    commandPolygonOffset(-1.0f, -gl_polyoffset->value);
+    commandPolygonOffset(GL_TRUE);
 
     // decals are drawn with the same shader, so make sure detail textures are disabled
     detailClearTexture();
@@ -101,13 +98,13 @@ int decalDrawAll(uint16_t *spanData, int spanOffsetBytes, int curIndexCount)
             spanData[curIndexCount++] = static_cast<GLushort>(vertexOffset + j + 1);
         }
 
-        commandBindTexture(0, GL_TEXTURE_2D, decal->texture);
+        commandBindTexture(T_DIFFUSE, GL_TEXTURE_2D, decal->texture);
         commandDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_SHORT, indexByteOffset);
     }
 
     // FIXME: this can break water!!!!
-    commandPolygonOffset(0.0f, 0.0f);
-    commandBlendEnable(GL_FALSE);
+    commandPolygonOffset(GL_FALSE);
+    commandBlendMode(BlendMode::Disable);
     commandDepthMask(GL_TRUE);
 
     s_decalCount = 0;

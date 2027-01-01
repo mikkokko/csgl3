@@ -312,7 +312,6 @@ void Initialize(struct engine_studio_api_s *studio, r_studio_interface_s **pinte
     triapiInit();
     particleInit();
     screenFadeInit();
-    beamInit();
     detailInit();
 
     // dummy textures for fullbright etc.
@@ -515,7 +514,7 @@ static int UpdateFrameConstants(const Matrix4 &vmViewProjectionMatrix)
         numLights++;
     }
 
-    commandSetUniformData(UniformBlock::Frame, &frameConstants, sizeof(frameConstants));
+    commandSetUniformData(CB_FRAME, &frameConstants, sizeof(frameConstants));
 
     return numLights;
 }
@@ -536,7 +535,7 @@ void renderFogEnable(bool enable, bool forceUpdate)
     s_fogConstantsEnabled = enable;
 
     const FogConstants &constants = s_fogConstants[enable];
-    commandSetUniformData(UniformBlock::Fog, &constants, sizeof(constants));
+    commandSetUniformData(CB_FOG, &constants, sizeof(constants));
 }
 
 bool renderIsFogEnabled()
@@ -653,7 +652,6 @@ static void SetupView(const SceneParams &params)
 
     // update these mofos
     g_state.viewOrigin = params.origin;
-    g_state.viewAngles = params.angles;
     g_state.viewForward = params.forward;
     g_state.viewRight = params.right;
     g_state.viewUp = params.up;
@@ -783,7 +781,6 @@ void RenderScene(const Params &params)
     ref_params_t *refParams = params.refParams;
     {
         g_state.movevars = refParams->movevars;
-        g_state.crosshairAngle = refParams->crosshairangle;
         g_state.maxEntities = refParams->max_entities;
         g_state.inWater = refParams->waterlevel > 2;
 

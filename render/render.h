@@ -25,19 +25,16 @@ struct State
     int indexBufferSize;
     int uniformBufferSize;
     int drawcallCount;
-    int commandBufferSize;
-    int uniformBindCount; // glBindBufferRange calls issued
-    int uniformBindSkipCount; // redundant binds culled by the shadow state
+    int uniformUploadCount; // dynamicUniformData calls that uploaded data
+    int uniformUploadSkipCount; // redundant uploads culled by the shadow state
 #endif
 
     // set when RenderScene is called
     movevars_t *movevars; //  used for studio model lighting params
-    Vector3 crosshairAngle;
     int maxEntities; // for shadowing entity state
 
     // SetupView
     Vector3 viewOrigin;
-    Vector3 viewAngles;
     Vector3 viewForward, viewRight, viewUp;
     ViewFrustum viewFrustum;
 

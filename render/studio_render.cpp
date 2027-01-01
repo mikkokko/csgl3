@@ -16,61 +16,29 @@ struct StudioConstants
     Vector4 renderColor; // linear when HAS_ELIGHTS is defined
     Vector4 lightDirAndAmbient;
     Vector4 chromeOriginAndShade; // w is shell scale for glowshell, shadelight otherwise
-    int viewmodel;
-    int additive;
-    int boneTexelBase;
-    int padding; // !!! needed
     Matrix3x4 modelMatrix;
 
     // room for 4 lights, but only 3 used
     Vector4 elights[3]; // x,y,z
     Vector4 elightColors[3]; // r,g,b
+
+    int modelFlags;
+    int boneTexelBase;
+    int padding[2];
 };
 
 struct StudioTextureConstants
 {
     Vector2 uvScale;
-
-    // not used for glowshell
-    // separate bools for GLSL 1.20
-    int fullbright;
-    int flatshade;
-    int chrome;
+    int textureFlags;
     int padding;
 };
 
-// FIXME: remove this crap... temporary until we have global sort
-struct StudioDrawCall
-{
-    UniformSpan model;
-    GLuint boneTexture;
+static StudioPass s_passSubmit;
 
-    GLuint vertexBuffer;
-    GLuint indexBuffer;
-    int baseVertex;
-    GLsizei indexCount;
-    GLsizei indexOffset;
+static int s_drawCallStart = -1;
 
-    ShaderHandle shader;
-    bool blend;
-    bool additive;
-    GLuint texture;
-    StudioTextureConstants material;
-
-    int sequence;
-};
-
-static StudioPass s_pass;
-static StudioDrawCall s_drawCall;
-static std::vector<StudioDrawCall> s_drawCalls;
 static GLuint s_glowShellTexture;
-
-const VertexFormat g_studioVertexFormat = MakeVertexFormat<StudioVertex>({
-    { &StudioVertex::position },
-    { &StudioVertex::texCoord },
-    { &StudioVertex::normalAndBone },
-    { &StudioVertex::smoothNormal }
-});
 
 static constexpr const char *s_shaderDefines[] = {
     "ALPHA_TEST",
@@ -103,8 +71,6 @@ void studioRenderInit()
 
     r_glowshellfreq = g_engfuncs.pfnGetCvarPointer("r_glowshellfreq");
     cl_righthand = g_engfuncs.pfnGetCvarPointer("cl_righthand");
-
-    s_drawCalls.reserve(512);
 }
 
 template<typename T>
@@ -163,11 +129,11 @@ void studioEntityLight(StudioContext &context)
         if ((elight->key & 0xFFF) == entity->index)
         {
             int attachment = (elight->key >> 12) & 0xF;
-            GL3_ASSERT(attachment >= 0 && attachment < 4);
+            GL3_ASSERT(attachment >= 0 && attachment <= 4);
 
             if (attachment)
             {
-                elight->origin = entity->attachment[attachment];
+                elight->origin = entity->attachment[attachment - 1];
             }
             else
             {
@@ -272,11 +238,11 @@ static void StudioSetConstants(StudioContext &context)
         }
 
         constants.boneTexelBase = span.texelOffset;
-        s_drawCall.boneTexture = span.texture;
+        commandBindTexture(T_VERTEX, GL_TEXTURE_BUFFER, span.texture);
     }
 
-    constants.viewmodel = (s_pass == StudioPass::Viewmodel);
-    constants.additive = (context.rendermode == kRenderTransAdd);
+    constants.modelFlags |= ((s_passSubmit == StudioPass::Viewmodel) ? STUDIO_MDL_VIEWMODEL : 0);
+    constants.modelFlags |= ((context.rendermode == kRenderTransAdd) ? STUDIO_MDL_ADDITIVE : 0);
     constants.lightDirAndAmbient = { context.lightvec, context.ambientlight };
 
     entity_state_t &state = context.entity->curstate;
@@ -296,7 +262,7 @@ static void StudioSetConstants(StudioContext &context)
     }
     else
     {
-        if (constants.additive)
+        if (context.rendermode == kRenderTransAdd)
         {
             constants.renderColor = { context.blend, context.blend, context.blend, 1 };
         }
@@ -329,20 +295,33 @@ static void StudioSetConstants(StudioContext &context)
         constants.elightColors[2] = { rgb[0].z, rgb[1].z, rgb[2].z, 0 };
     }
 
-    s_drawCall.model = dynamicUniformData(UniformBlock::Model, &constants, sizeof(constants));
+    commandSetUniformData(CB_MODEL, &constants, sizeof(constants));
 }
 
 void studioSetupRenderer(StudioContext &context, int rendermode)
 {
     context.rendermode = rendermode;
 
-    s_drawCall = {};
-    s_drawCall.vertexBuffer = context.cache->vertexBuffer;
-    s_drawCall.indexBuffer = context.cache->indexBuffer;
+    // set the model to be rendered (vertex buffer set in studioDrawPoints)
+    commandBindIndexBuffer(context.cache->indexBuffer);
 
     StudioSetConstants(context);
 
-    if (s_pass == StudioPass::Viewmodel && cl_righthand && cl_righthand->value)
+    // set the rendermode here too
+    if (rendermode != kRenderNormal)
+    {
+        if (rendermode == kRenderTransAdd)
+        {
+            commandBlendMode(BlendMode::One_One);
+            commandDepthMask(GL_FALSE);
+        }
+        else
+        {
+            commandBlendMode(BlendMode::SrcAlpha_InvSrcAlpha);
+        }
+    }
+
+    if (s_passSubmit == StudioPass::Viewmodel && cl_righthand && cl_righthand->value)
     {
         // disable culling for flipped viewmodels
         commandCullFace(GL_FALSE);
@@ -351,27 +330,32 @@ void studioSetupRenderer(StudioContext &context, int rendermode)
 
 void studioRestoreRenderer(StudioContext &context)
 {
-    if (s_pass != StudioPass::Solid)
+    // restore blending and depth mask i guess
+    if (context.rendermode != kRenderNormal)
     {
-        commandBlendEnable(GL_FALSE);
-        commandDepthMask(GL_TRUE);
+        commandBlendMode(BlendMode::Disable);
+
+        if (context.rendermode == kRenderTransAdd)
+        {
+            commandDepthMask(GL_TRUE);
+        }
     }
 
-    if (s_pass == StudioPass::Viewmodel && cl_righthand && cl_righthand->value)
+    if (s_passSubmit == StudioPass::Viewmodel && cl_righthand && cl_righthand->value)
     {
         commandCullFace(GL_TRUE);
     }
 }
 
 // selects and uses the correct shader program, sets uniforms on the default block
-static void StudioUseProgram(StudioDrawCall &draw, StudioContext &context, mstudiotexture_t *texture, int textureFlags)
+static void StudioUseProgram(StudioContext &context, mstudiotexture_t *texture, int textureFlags)
 {
     bool glowShell = (context.entity->curstate.renderfx == kRenderFxGlowShell);
     unsigned singleBone = (context.cache->skinnedBoneCount == 1);
 
     if (glowShell)
     {
-        draw.shader = shaderSelect(s_shaderGlowShell, singleBone);
+        commandUseProgram(shaderSelect(s_shaderGlowShell, singleBone));
     }
     else
     {
@@ -379,10 +363,10 @@ static void StudioUseProgram(StudioDrawCall &draw, StudioContext &context, mstud
         options.alphaTest = (textureFlags & STUDIO_NF_MASKED) ? 1 : 0;
         options.hasElights = StudioHasElights(context);
         options.singleBone = singleBone;
-        draw.shader = shaderSelect(s_shader, options);
+        commandUseProgram(shaderSelect(s_shader, options));
     }
 
-    StudioTextureConstants &constants = draw.material;
+    StudioTextureConstants constants{};
 
     // FIXME: pulll 64 from chrome texture... also, use this for all chrome?
     float scale = glowShell ? 64.0f : 1.0f;
@@ -390,10 +374,13 @@ static void StudioUseProgram(StudioDrawCall &draw, StudioContext &context, mstud
 
     if (!glowShell)
     {
-        constants.fullbright = (textureFlags & STUDIO_NF_FULLBRIGHT) != 0;
-        constants.flatshade = (textureFlags & STUDIO_NF_FLATSHADE) != 0;
-        constants.chrome = (textureFlags & STUDIO_NF_CHROME) != 0;
+        constants.textureFlags |= ((textureFlags & STUDIO_NF_FULLBRIGHT) ? STUDIO_TEX_FULLBRIGHT : 0);
+        constants.textureFlags |= ((textureFlags & STUDIO_NF_FLATSHADE) ? STUDIO_TEX_FLATSHADE : 0);
+        constants.textureFlags |= ((textureFlags & STUDIO_NF_CHROME)  ? STUDIO_TEX_CHROME : 0);
     }
+
+    // FIXME: this is going to blow our head off later, ideally these would be deduped but not currently possible
+    commandSetUniformData(CB_TEXTURE, &constants, sizeof(constants));
 }
 
 static bool IsRemapSkin(const char *texture)
@@ -445,36 +432,6 @@ static GLuint SetupSkin(cl_entity_t *entity, studiohdr_t *textureheader, mstudio
     return textureName;
 }
 
-static void SubmitStudioDraw(const StudioDrawCall &draw)
-{
-    commandBlendEnable(draw.blend);
-
-    if (draw.additive)
-    {
-        commandBlendFunc(GL_ONE, GL_ONE);
-    }
-    else if (draw.blend)
-    {
-        commandBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    }
-
-    commandDepthMask(!draw.additive);
-
-    commandUseProgram(draw.shader);
-    commandBindUniformBuffer(UniformBlock::Model, draw.model.buffer, draw.model.byteOffset, draw.model.size);
-
-    if (draw.boneTexture)
-    {
-        commandBindTexture(1, GL_TEXTURE_BUFFER, draw.boneTexture);
-    }
-
-    commandSetUniformData(UniformBlock::Texture, &draw.material, sizeof(draw.material));
-    commandBindTexture(0, GL_TEXTURE_2D, draw.texture);
-    commandBindIndexBuffer(draw.indexBuffer);
-    commandBindVertexBuffer(draw.vertexBuffer, g_studioVertexFormat, draw.baseVertex);
-    commandDrawElements(GL_TRIANGLES, draw.indexCount, GL_UNSIGNED_SHORT, draw.indexOffset);
-}
-
 void studioDrawPoints(StudioContext &context)
 {
     studiohdr_t *header = context.header;
@@ -492,7 +449,7 @@ void studioDrawPoints(StudioContext &context)
         skins = &skins[skin * textureheader->numskinref];
     }
 
-    int forced = g_engineStudio.GetForceFaceFlags();
+    int forceFlags = g_engineStudio.GetForceFaceFlags();
 
     for (int i = 0; i < mem_submodel->subMeshCount; i++)
     {
@@ -500,86 +457,96 @@ void studioDrawPoints(StudioContext &context)
         int textureIndex = skins[mem_mesh->skinref];
         mstudiotexture_t *texture = &textures[textureIndex];
 
-        StudioDrawCall draw = s_drawCall;
-        draw.baseVertex = static_cast<int>(mem_mesh->baseVertex);
-        draw.indexCount = static_cast<GLsizei>(mem_mesh->indexCount);
-        draw.indexOffset = static_cast<GLsizei>(mem_mesh->indexOffsetInBytes);
-        draw.additive = context.rendermode == kRenderTransAdd
-            || ((texture->flags & STUDIO_NF_ADDITIVE) && context.entity->curstate.rendermode == kRenderNormal);
-        draw.blend = draw.additive || context.rendermode != kRenderNormal;
+        bool additive = ((texture->flags & STUDIO_NF_ADDITIVE)  && context.rendermode == kRenderNormal);
+        if (additive)
+        {
+            commandBlendMode(BlendMode::One_One);
+            commandDepthMask(GL_FALSE);
 
-        StudioUseProgram(draw, context, texture, texture->flags | forced);
+            // motherfuckers love their additive chrome
+            // layers, make sure we render them correctly
+            // FIXME: do lequal everywhere??? might have other such cases
+            commandDepthTest(DepthTest::LessEqual);
+        }
 
-        if (forced & STUDIO_NF_CHROME)
+        StudioUseProgram(context, texture, texture->flags | forceFlags);
+
+        if (forceFlags & STUDIO_NF_CHROME)
         {
             // glowshell texture comes from triapi
-            draw.texture = s_glowShellTexture;
+           commandBindTexture(T_DIFFUSE, GL_TEXTURE_2D, s_glowShellTexture);
         }
         else
         {
-            draw.texture = SetupSkin(context.entity, textureheader, texture, textureIndex);
+            GLuint textureName = SetupSkin(context.entity, textureheader, texture, textureIndex);
+            commandBindTexture(T_DIFFUSE, GL_TEXTURE_2D, textureName);
         }
 
-        if (s_pass == StudioPass::Solid)
+        commandBindVertexBuffer(context.cache->vertexBuffer, VertexFormatStudio, mem_mesh->baseVertex);
+
+        commandDrawElements(GL_TRIANGLES,
+            mem_mesh->indexCount,
+            GL_UNSIGNED_SHORT,
+            mem_mesh->indexOffsetInBytes);
+
+        if (additive)
         {
-            draw.sequence = static_cast<int>(s_drawCalls.size());
-            s_drawCalls.push_back(draw);
-        }
-        else
-        {
-            SubmitStudioDraw(draw);
+            commandBlendMode(BlendMode::Disable);
+            commandDepthMask(GL_TRUE);
+            commandDepthTest(DepthTest::Less);
         }
     }
 }
 
 void studioBeginModels(StudioPass pass)
 {
-    GL3_ASSERT(s_drawCalls.empty());
-    s_pass = pass;
+    s_passSubmit = pass;
+
+    GL3_ASSERT(s_drawCallStart == -1);
+    s_drawCallStart = commandDrawCallCount();
 }
 
-static bool CompareOpaque(const StudioDrawCall &a, const StudioDrawCall &b)
+static bool CompareOpaque(const DrawCall &a, const DrawCall &b)
 {
-    if (a.blend != b.blend)
+    bool opaqueA = (a.pipeline.blendMode == BlendMode::Disable);
+    bool opaqueB = (b.pipeline.blendMode == BlendMode::Disable);
+
+    if (opaqueA != opaqueB)
     {
-        return !a.blend;
+        return opaqueA;
     }
 
-    if (!a.blend)
+    if (opaqueA)
     {
-        if (a.shader != b.shader)
+        if (a.pipeline.shader != b.pipeline.shader)
         {
-            return a.shader < b.shader;
+            return a.pipeline.shader < b.pipeline.shader;
         }
 
-        if (a.texture != b.texture)
+        if (a.texture.names[0] != b.texture.names[0])
         {
-            return a.texture < b.texture;
+            return a.texture.names[0] < b.texture.names[0];
         }
     }
 
     // i guess...
-    return a.sequence < b.sequence;
+    return a.uniform.slots[CB_MODEL] < b.uniform.slots[CB_MODEL];
 }
 
 void studioEndModels()
 {
-    if (s_pass != StudioPass::Solid)
+    GL3_ASSERT(s_drawCallStart != -1);
+    int beginIndex = s_drawCallStart;
+    int endIndex = commandDrawCallCount();
+    s_drawCallStart = -1;
+
+    if (s_passSubmit == StudioPass::Solid)
     {
-        return;
+        std::sort(
+            commandDrawCallBase() + beginIndex,
+            commandDrawCallBase() + endIndex,
+            CompareOpaque);
     }
-
-    std::sort(s_drawCalls.begin(), s_drawCalls.end(), CompareOpaque);
-
-    for (const StudioDrawCall &draw : s_drawCalls)
-    {
-        SubmitStudioDraw(draw);
-    }
-
-    s_drawCalls.clear();
-
-    commandBlendEnable(GL_FALSE);
-    commandDepthMask(GL_TRUE);
 }
 
 void studioSetGlowShellTexture(GLuint texture)

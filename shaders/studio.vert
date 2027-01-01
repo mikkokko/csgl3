@@ -8,36 +8,34 @@ layout(location = 3) in vec3 a_smoothNormal;
 #endif
 
 // per studio model, must match c++ code
-layout(std140, binding = 2) uniform ModelConstants
+layout(std140, binding = CB_MODEL) uniform ModelConstants
 {
     vec4 renderColor; // linear when HAS_ELIGHTS is defined
     vec4 lightDirAndAmbient;
     vec4 chromeOriginAndShade; // w is shell scale for glowshell, shadelight otherwise
-    bool viewmodel;
-    bool additive;
-    int boneTexelBase;
     mat3x4 modelMatrix;
 
     // room for 4 lights, but only 3 used
     vec4 elights[3]; // x,y,z
     vec4 elightColors[3]; // r,g,b
+
+    int modelFlags;
+    int boneTexelBase;
 };
 
 #if !defined(SINGLE_BONE)
 // use lightmap slot
-layout(binding = 1) uniform samplerBuffer u_bones;
+layout(binding = T_VERTEX) uniform samplerBuffer u_bones;
 #endif
 
-layout(std140, binding = 3) uniform TextureConstants
+layout(std140, binding = CB_TEXTURE) uniform TextureConstants
 {
     vec2 uvScale;
-
-    // not used for glowshell
-    // separate bools for GLSL 1.20
-    bool fullbright;
-    bool flatshade;
-    bool chrome;
+    int textureFlags;
 };
+
+#define viewmodel ((modelFlags & STUDIO_MDL_VIEWMODEL) != 0)
+#define additive ((modelFlags & STUDIO_MDL_ADDITIVE) != 0)
 
 #if defined(GLOWSHELL)
 // make these constants for glowshell so we don't
@@ -45,6 +43,10 @@ layout(std140, binding = 3) uniform TextureConstants
 #define fullbright false
 #define flatshade false
 #define chrome true
+#else
+#define fullbright ((textureFlags & STUDIO_TEX_FULLBRIGHT) != 0)
+#define flatshade ((textureFlags & STUDIO_TEX_FLATSHADE) != 0)
+#define chrome ((textureFlags & STUDIO_TEX_CHROME) != 0)
 #endif
 
 // awful packing

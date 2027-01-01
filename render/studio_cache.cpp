@@ -485,22 +485,6 @@ StudioCache *studioCacheGet(model_t *model, studiohdr_t *header)
     }
 }
 
-StudioCache *studioCacheGet(cl_entity_t *entity)
-{
-    model_t *model = entity->model;
-    if (!model)
-        return nullptr;
-
-    if (model->type != mod_studio)
-        return nullptr;
-
-    studiohdr_t *studiohdr = static_cast<studiohdr_t *>(g_engineStudio.Mod_Extradata(model));
-    if (!studiohdr)
-        return nullptr;
-
-    return studioCacheGet(model, studiohdr);
-}
-
 void studioCacheTouchAll()
 {
     for (int i = 2;; i++)

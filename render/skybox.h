@@ -11,7 +11,7 @@ void skyboxUpdate(const char (&skyboxName)[32]);
 
 // called by the brush renderer before drawing the sky faces
 // now it should only bind the texture and pipeline state
-bool skyboxDrawBegin();
+void skyboxDrawBegin();
 void skyboxDrawEnd();
 
 }

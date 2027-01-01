@@ -71,7 +71,7 @@ struct ShaderData
 #endif
 
 GLuint g_shaderPrograms[MaxShaderPrograms];
-FlatBlock g_shaderFlatBlocks[MaxShaderPrograms][MaxUniformBlocks];
+FlatBlock g_shaderFlatBlocks[MaxShaderPrograms][CB_COUNT];
 const FlatUniform *g_flatUniforms;
 
 constexpr int MaxRegisteredShaders = 16;
@@ -332,7 +332,7 @@ static void BuildFlatBlock(FlatBlock &block, GLuint program, const UboLayout &la
 
 static void SetupUniformBlocks(ShaderHandle handle, GLuint program, const ShaderData &vertData, const ShaderData &fragData)
 {
-    const UboLayout *seen[MaxUniformBlocks]{};
+    const UboLayout *seen[CB_COUNT]{};
 
     for (const ShaderData *data : { &vertData, &fragData })
     {
@@ -340,7 +340,7 @@ static void SetupUniformBlocks(ShaderHandle handle, GLuint program, const Shader
         {
             const UboLayout *layout = data->ubos[i];
             int binding = layout->binding;
-            GL3_ASSERT(binding < MaxUniformBlocks);
+            GL3_ASSERT(binding < CB_COUNT);
 
             if (seen[binding])
             {

@@ -109,247 +109,6 @@ static int SurfaceIndexUnchecked(const goldsrc::model_t *model, goldsrc::msurfac
 }
 #endif
 
-// fake random tiling textures
-// we take all of the textures from -0 to -9 and make
-// an atlas out of them, not really random but it's
-// simple, and looks better than having no randomization
-// at all or doing it the engine opengl way...
-
-// disabled currently to test detail textures
-//#define TILING_TEXTURE_ATLAS
-
-#ifdef TILING_TEXTURE_ATLAS
-static constexpr int TiledTextureGridSize(int textureCount)
-{
-    // we want the grid to be square and large enough to fit all of the textures in
-    // we also want it to be a power of 2 (so power of 2 textures won't need to be rescaled)
-    int gridSize = 1;
-
-    while (gridSize * gridSize < textureCount)
-    {
-        gridSize *= 2;
-    }
-
-    return gridSize;
-}
-
-constexpr int MaxTiledTextures = 10; // 0 to 9
-constexpr int MaxGridSize = TiledTextureGridSize(MaxTiledTextures);
-constexpr int MaxTileCount = MaxGridSize * MaxGridSize;
-
-static goldsrc::texture_t *FindTextureByName(goldsrc::texture_t **textures, int num_textures, const char *name)
-{
-    for (int i = 0; i < num_textures; i++)
-    {
-        goldsrc::texture_t *texture = textures[i];
-        if (!texture)
-        {
-            continue;
-        }
-
-        if (!Q_strcasecmp(texture->name, name))
-        {
-            return texture;
-        }
-    }
-
-    return nullptr;
-}
-
-// sloppy error checking, but it should always work
-static bool GetTextureSize(GLuint textureName, int &width, int &height)
-{
-    GL3_ASSERT(textureName);
-
-    width = 0;
-    height = 0;
-
-    // we need to get the size from the opengl texture name
-    // because it might have been downscaled before upload
-    glBindTexture(GL_TEXTURE_2D, textureName);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
-
-    return (width > 0 && height > 0);
-}
-
-template<typename T>
-static void ShuffleArray(T *array, int count)
-{
-    for (int i = count - 1; i > 0; i--)
-    {
-        int j = randomInt(0, i);
-
-        T temp = array[i];
-        array[i] = array[j];
-        array[j] = temp;
-    }
-}
-
-static GLuint MakeTiledTextureAtlas(const char (&name)[16], GLuint *textures, int singleWidth, int singleHeight, int gridWidth, int gridHeight)
-{
-    int atlasWidth = gridWidth * singleWidth;
-    int atlasHeight = gridHeight * singleHeight;
-
-    GL_ERRORS();
-
-    GLuint atlas = textureAllocateAndBind(GL_TEXTURE_2D, name, true);
-
-    GL_ERRORS();
-
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, atlasWidth, atlasHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-
-    GL_ERRORS();
-
-    GLuint readFramebuffer, drawFramebuffer;
-    glGenFramebuffers(1, &readFramebuffer);
-    glGenFramebuffers(1, &drawFramebuffer);
-
-    GL_ERRORS();
-
-    GLint saveRead, saveDraw;
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &saveRead);
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &saveDraw);
-
-    GL_ERRORS();
-
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-
-    GL_ERRORS();
-
-    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, atlas, 0);
-
-    GL_ERRORS();
-
-    GL3_ASSERT(glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
-
-    GL_ERRORS();
-
-    for (int y = 0; y < gridHeight; y++)
-    {
-        for (int x = 0; x < gridWidth; x++)
-        {
-            glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[y * gridWidth + x], 0);
-
-            GL_ERRORS();
-
-            GL3_ASSERT(glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
-
-            int xOffset = x * singleWidth;
-            int yOffset = y * singleHeight;
-
-            glBlitFramebuffer(0, 0, singleWidth, singleHeight,
-                xOffset, yOffset, xOffset + singleWidth, yOffset + singleHeight,
-                GL_COLOR_BUFFER_BIT,
-                GL_NEAREST);
-
-            GL_ERRORS();
-        }
-    }
-
-    GL_ERRORS();
-
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, saveRead);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, saveDraw);
-
-    GL_ERRORS();
-
-    glDeleteFramebuffers(1, &readFramebuffer);
-    glDeleteFramebuffers(1, &drawFramebuffer);
-
-    GL_ERRORS();
-
-    glGenerateMipmap(GL_TEXTURE_2D);
-
-    GL_ERRORS();
-
-    return atlas;
-}
-
-static GLuint LoadTiledTexture(goldsrc::texture_t **textures, int num_textures, const goldsrc::texture_t *firstTexture, int &fullWidth, int &fullHeight)
-{
-    int tiledTextureCount = 0;
-    GLuint tiledTextures[MaxTileCount];
-
-    int singleWidth, singleHeight;
-    if (!GetTextureSize(firstTexture->gl_texturenum, singleWidth, singleHeight))
-    {
-        GL3_ASSERT(0);
-        return 0; // what the fuck
-    }
-
-    tiledTextures[tiledTextureCount++] = firstTexture->gl_texturenum;
-
-    for (char digit = '1'; digit <= '9'; digit++)
-    {
-        char name[16];
-        Q_strcpy(name, firstTexture->name);
-        name[1] = digit;
-
-        const goldsrc::texture_t *texture = FindTextureByName(textures, num_textures, name);
-        if (!texture)
-        {
-            break;
-        }
-
-        // size schizo check, not sure how software renderer handles these
-        int secondWidth, secondHeight;
-        if (!GetTextureSize(texture->gl_texturenum, secondWidth, secondHeight))
-        {
-            GL3_ASSERT(false);
-            break;
-        }
-
-        if (secondWidth != singleWidth || secondHeight != singleHeight)
-        {
-            GL3_ASSERT(false);
-            break;
-        }
-
-        tiledTextures[tiledTextureCount++] = texture->gl_texturenum;
-    }
-
-    int tileCountSquared = TiledTextureGridSize(tiledTextureCount);
-    int gridWidth = tileCountSquared;
-    int gridHeight = tileCountSquared;
-
-    fullWidth = singleWidth * gridWidth;
-    fullHeight = singleHeight * gridHeight;
-
-    // check if it's already loaded
-    // FIXME: we could do this earlier, but we need to fill fullWidth and fullHeight
-    GLuint check = textureFind(GL_TEXTURE_2D, firstTexture->name);
-    if (check)
-    {
-        return check;
-    }
-
-    int tileCount = tileCountSquared * tileCountSquared;
-
-    GL3_ASSERT(tileCount <= MaxTileCount);
-    GL3_ASSERT(tileCount >= tiledTextureCount);
-
-    // if there were not enough unique textures, duplicate the rest
-    if (tileCount > tiledTextureCount)
-    {
-        int addCount = tileCount - tiledTextureCount;
-
-        for (int j = 0; j < addCount; j++)
-        {
-            int index = randomInt(0, tiledTextureCount - 1);
-            tiledTextures[tiledTextureCount++] = tiledTextures[index];
-        }
-    }
-
-    GL3_ASSERT(tiledTextureCount == tileCount);
-
-    ShuffleArray(tiledTextures, tiledTextureCount);
-
-    return MakeTiledTextureAtlas(firstTexture->name, tiledTextures, singleWidth, singleHeight, gridWidth, gridHeight);
-}
-#endif
-
 static int LookupTextureIndex(const goldsrc::model_t &model, const goldsrc::texture_t *texture)
 {
     for (int i = 0; i < model.numtextures; i++)
@@ -382,29 +141,7 @@ static void LoadTextures(const goldsrc::model_t &engineModel, gl3_worldmodel_t &
         Q_strcpy(dest->name, source->name);
         dest->width = source->width;
         dest->height = source->height;
-
-        // check for tiling textures
-#ifdef TILING_TEXTURE_ATLAS
-        if (source->name[0] == '-')
-        {
-            if (source->name[1] == '0')
-            {
-                int full_width, full_height;
-                GLuint texture = LoadTiledTexture(engineModel.textures, engineModel.numtextures, source, full_width, full_height);
-                if (texture)
-                {
-                    dest->gl_texturenum = texture;
-                    dest->width = full_width;
-                    dest->height = full_height;
-                }
-            }
-        }
-        else
-#endif
-        {
-            dest->gl_texturenum = source->gl_texturenum;
-        }
-
+        dest->gl_texturenum = source->gl_texturenum;
         dest->anim_total = source->anim_total;
         dest->anim_min = source->anim_min;
         dest->anim_max = source->anim_max;
@@ -427,37 +164,6 @@ static void LoadTextures(const goldsrc::model_t &engineModel, gl3_worldmodel_t &
             }
         }
     }
-
-#ifdef TILING_TEXTURE_ATLAS
-    // update rest of the tiling textures
-    for (int i = 0; i < model.numtextures; i++)
-    {
-        auto &texture = model.textures[i];
-        if (texture.name[0] != '-' || texture.name[1] == '0')
-            continue;
-
-        GL3_ASSERT(texture.name[1] != '0');
-
-        // find the base texture
-        char name[16];
-        Q_strcpy(name, texture.name);
-        name[1] = '0';
-
-        for (int j = 0; j < model.numtextures; j++)
-        {
-            auto &other = model.textures[j];
-            if (Q_strcasecmp(other.name, name))
-                continue;
-
-            // found it
-            GL3_ASSERT(!texture.gl_texturenum);
-            texture.gl_texturenum = other.gl_texturenum;
-            texture.width = other.width;
-            texture.height = other.height;
-            break;
-        }
-    }
-#endif
 }
 
 static void LoadPlanes(const goldsrc::model_t &engineModel, gl3_worldmodel_t &model)
@@ -778,26 +484,9 @@ bool internalLoadBrushModel(model_t *model, gl3_worldmodel_t *outModel)
         gl3_texture_t &texture = outModel->textures[i];
         if (texture.numdrawsurfaces)
         {
-            texture.drawsurfaces = memoryStaticAlloc<gl3_surface_t *>(texture.numdrawsurfaces);
+            texture.drawsurfaces = memoryLevelAlloc<gl3_surface_t *>(texture.numdrawsurfaces);
             texture.numdrawsurfaces = 0;
         }
-    }
-
-    // sigh, i guess we do this here: determine maximum amount of indices an inline model might have
-    for (int i = 0; i < src.numsubmodels; i++)
-    {
-        goldsrc::dmodel_t &submodel = src.submodels[i];
-        gl3_surface_t *begin = &outModel->surfaces[submodel.firstface];
-        gl3_surface_t *end = begin + submodel.numfaces;
-
-        int indexCount = 0;
-
-        for (gl3_surface_t *surface = begin; surface != end; surface++)
-        {
-            indexCount += (surface->numverts - 2) * 3;
-        }
-
-        outModel->max_submodel_index_count = Q_max(outModel->max_submodel_index_count, indexCount);
     }
 
     return true;
@@ -875,17 +564,6 @@ gl3_brushvert_t *internalBuildVertexBuffer(model_t *model, gl3_worldmodel_t *out
             int texture_width = texinfo->texture->width;
             int texture_height = texinfo->texture->height;
 
-#ifdef TILING_TEXTURE_ATLAS
-            if (texinfo->texture->name[0] == '-')
-            {
-                // composite tiled texture, different width/height
-                GL3_ASSERT(texinfo->texture->anim_total >= 0 && texinfo->texture->anim_total <= 10);
-                int size = TiledTextureGridSize(texinfo->texture->anim_total);
-                texture_width *= size;
-                texture_height *= size;
-            }
-#endif
-
             gl3_surface_t *surf = &outModel->surfaces[j];
             gl3_fatsurface_t *full = &outModel->fatsurfaces[j];
             full->firstvert = vert_offset;
@@ -927,6 +605,23 @@ gl3_brushvert_t *internalBuildVertexBuffer(model_t *model, gl3_worldmodel_t *out
 
             vert_offset += surface->numedges;
         }
+    }
+
+    // sigh, i guess we do this here: determine maximum amount of indices an inline model might have
+    for (int i = 0; i < engineModel.numsubmodels; i++)
+    {
+        goldsrc::dmodel_t &submodel = engineModel.submodels[i];
+        gl3_surface_t *begin = &outModel->surfaces[submodel.firstface];
+        gl3_surface_t *end = begin + submodel.numfaces;
+
+        int indexCount = 0;
+
+        for (gl3_surface_t *surface = begin; surface != end; surface++)
+        {
+            indexCount += (surface->numverts - 2) * 3;
+        }
+
+        outModel->max_submodel_index_count = Q_max(outModel->max_submodel_index_count, indexCount);
     }
 
     GL3_ASSERT(vert_offset == num_verts);

@@ -317,13 +317,14 @@ constexpr int MaxShadowedUniformSize = 208;
 
 struct UniformCacheSlot
 {
-    GLuint buffer;
-    int byteOffset;
+    UniformHandle handle;
     int size;
     uint8_t data[MaxShadowedUniformSize];
 };
 
-static UniformCacheSlot s_uniformCache[MaxUniformBlocks];
+static UniformCacheSlot s_uniformCache[CB_COUNT];
+
+std::vector<UniformSpan> g_uboSpans;
 
 // only used with g_useUbos==false
 // could trivially make this reallocating, but eh
@@ -341,6 +342,9 @@ void dynamicBuffersInit()
         glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &s_uniformBufferOffsetAlignment);
         s_uniform.Init();
     }
+
+    // FIXME: what would be a suitable size??
+    g_uboSpans.reserve(512);
 }
 
 void dynamicBuffersMap()
@@ -355,6 +359,7 @@ void dynamicBuffersMap()
     {
         s_uniform.Map(s_bufferFrame);
         s_uniform.BeginFrame(s_bufferFrame);
+        g_uboSpans.clear();
     }
     else
     {
@@ -403,22 +408,31 @@ TexelSpan dynamicTextureData(int texelCount)
     return s_texture.Alloc(s_bufferFrame, texelCount);
 }
 
-UniformSpan dynamicUniformData(UniformBlock block, const void *data, int size)
+UniformHandle dynamicUniformData(int block, const void *data, int size)
 {
-    GL3_ASSERT(block < UniformBlock::Count);
+    GL3_ASSERT(block < CB_COUNT);
     GL3_ASSERT(size > 0);
 
     UniformCacheSlot &slot = s_uniformCache[static_cast<int>(block)];
     bool cached = (size <= MaxShadowedUniformSize);
     if (cached && slot.size == size && !memcmp(slot.data, data, size))
     {
-        return { slot.buffer, slot.byteOffset, size };
+#ifdef SCHIZO_DEBUG
+        g_state.uniformUploadSkipCount++;
+#endif
+        return slot.handle;
     }
 
-    UniformSpan result;
+#ifdef SCHIZO_DEBUG
+    g_state.uniformUploadCount++;
+#endif
+
+    UniformHandle handle;
+
     if (!g_useUbos)
     {
-        int offset = AlignUp(s_flatUboOffset, 16);
+        // we use the offset as a handle, so make sure it's not 0 (reserved for no binding)
+        int offset = Q_max(AlignUp(s_flatUboOffset, 16), 16);
         if (offset + size > FlatUboSize)
         {
             platformError("Flat UBO overflow");
@@ -427,9 +441,7 @@ UniformSpan dynamicUniformData(UniformBlock block, const void *data, int size)
         memcpy(&g_flatUboData[offset], data, size);
         s_flatUboOffset = offset + size;
 
-        result.buffer = ~0u; // can't use 0 since it's treated as invalid
-        result.byteOffset = offset;
-        result.size = size;
+        handle = offset;
     }
     else
     {
@@ -437,20 +449,23 @@ UniformSpan dynamicUniformData(UniformBlock block, const void *data, int size)
         memcpy(span.data, data, size);
         s_uniform.EndRegion(size);
 
-        result.buffer = span.buffer;
-        result.byteOffset = span.byteOffset;
-        result.size = size;
+        UniformSpan uboSpan;
+        uboSpan.buffer = span.buffer;
+        uboSpan.byteOffset = span.byteOffset;
+        uboSpan.size = size;
+
+        g_uboSpans.push_back(uboSpan);
+        handle = (UniformHandle)g_uboSpans.size();
     }
 
     if (cached)
     {
-        slot.buffer = result.buffer;
-        slot.byteOffset = result.byteOffset;
+        slot.handle = handle;
         slot.size = size;
         memcpy(slot.data, data, size);
     }
 
-    return result;
+    return handle;
 }
 
 }
