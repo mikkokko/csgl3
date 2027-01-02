@@ -78,5 +78,4 @@ The renderer tries to remain faithful to the engine's renderer, but there are so
 * Underwater fog uses an exponential-squared falloff rather than linear
 * Chrome textures on models are not constrained to 64x64 and may appear different
 * Fullbright texture flag on studio models is supported
-* Skybox textures are no longer limited to 256x256, but all faces must have the same size
 * NVGs will not spawn dlights

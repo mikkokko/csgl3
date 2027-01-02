@@ -4,6 +4,8 @@
 namespace Render
 {
 
+void entityMoveAiments();
+
 // sort translucent entities based on distance to viewer
 void entitySortTranslucents(const Vector3 &cameraPosition);
 

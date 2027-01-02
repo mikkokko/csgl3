@@ -345,9 +345,6 @@ void studioProxyDrawEntity(int flags, cl_entity_t *entity, float blend)
     s_context.entity = entity;
     s_context.blend = blend;
 
-    GL3_ASSERT(entity->curstate.movetype != MOVETYPE_FOLLOW);
-    GL3_ASSERT(!entity->curstate.aiment);
-
     if (entity->player)
     {
         (*g_pstudio)->StudioDrawPlayer(flags, g_engineStudio.GetPlayerState(entity->index - 1));

@@ -694,6 +694,8 @@ static void SceneRenderPass(const SceneParams &params, bool onlyClientDraw)
 {
     SetupViewport(params);
 
+    entityMoveAiments();
+
     entitySortTranslucents(params.origin);
 
     lightstyleUpdate();

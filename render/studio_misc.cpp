@@ -74,10 +74,8 @@ static LightingCache &GetLightingCache(int entityIndex)
     return cache[entityIndex];
 }
 
-inline Vector3 AnimatePoint(const Vector3 &point)
+inline Vector3 AnimatePoint(const Vector3 &point, const Vector4 *m)
 {
-    const Vector4 *m = reinterpret_cast<Vector4 *>(g_engineStudio.StudioGetRotationMatrix());
-
     Vector3 result;
     result.x = Dot(reinterpret_cast<const Vector3 &>(m[0]), point) + m[0].w;
     result.y = Dot(reinterpret_cast<const Vector3 &>(m[1]), point) + m[1].w;
@@ -90,6 +88,15 @@ bool studioFrustumCull(cl_entity_t *entity, studiohdr_t *header)
     if (entity == g_engfuncs.GetViewModel())
     {
         // no need to cull, and interferes with bbox visualization
+        return false;
+    }
+
+    if (!entity->player
+         && entity->curstate.movetype == MOVETYPE_FOLLOW
+         && entity->curstate.aiment)
+    {
+        // don't bother since this is so broken,
+        // even more so with our tighter bounds
         return false;
     }
 
@@ -128,6 +135,8 @@ bool studioFrustumCull(cl_entity_t *entity, studiohdr_t *header)
     Vector3 mins{ FLT_MAX, FLT_MAX, FLT_MAX };
     Vector3 maxs{ -FLT_MAX, -FLT_MAX, -FLT_MAX };
 
+    const Vector4 *m = reinterpret_cast<Vector4 *>(g_engineStudio.StudioGetRotationMatrix());
+
     for (int i = 0; i < 8; i++)
     {
         Vector3 point;
@@ -135,7 +144,7 @@ bool studioFrustumCull(cl_entity_t *entity, studiohdr_t *header)
         point.y = (i & 2) ? localMins.y : localMaxs.y;
         point.z = (i & 4) ? localMins.z : localMaxs.z;
 
-        Vector3 worldPoint = AnimatePoint(point);
+        Vector3 worldPoint = AnimatePoint(point, m);
 
         mins.x = Q_min(mins.x, worldPoint.x);
         maxs.x = Q_max(maxs.x, worldPoint.x);

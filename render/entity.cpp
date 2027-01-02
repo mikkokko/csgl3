@@ -22,6 +22,11 @@ enum BucketIndex
     BucketSpriteSolid,
     BucketTranslucent,
     BucketBeam,
+
+    // these are not rendered, but use buckets for them anyway...
+    BucketFollowers,
+    BucketStudioParents,
+
     BucketCount
 };
 
@@ -55,6 +60,24 @@ static float EntityDistanceSquared(cl_entity_t *entity, const Vector3 &point)
 static bool DistanceCompare(const cl_entity_t *const entity1, const cl_entity_t *const entity2)
 {
     return entity1->syncbase > entity2->syncbase;
+}
+
+void entityMoveAiments()
+{
+    const Bucket &followers = s_buckets[BucketFollowers];
+    for (int i = 0; i < followers.count; i++)
+    {
+        cl_entity_t *entity = followers.entities[i];
+        int index = entity->curstate.aiment;
+        if (index > 0 && index < g_state.maxEntities)
+        {
+            cl_entity_t *parent = g_engfuncs.GetEntityByIndex(index);
+            if (parent)
+            {
+                entity->origin = parent->origin;
+            }
+        }
+    }
 }
 
 void entitySortTranslucents(const Vector3 &cameraPosition)
@@ -258,6 +281,38 @@ int entityUpdateRenderAmt(cl_entity_t *entity, const Vector3 &origin, const Vect
     return Q_clamp(result, 0, 255);
 }
 
+static cl_entity_t *FindStudioParent(const cl_entity_t *entity)
+{
+    const Bucket &parents = s_buckets[BucketStudioParents];
+    for (int i = 0; i < parents.count; i++)
+    {
+        cl_entity_t *parent = parents.entities[i];
+        if (parent->index == entity->curstate.aiment)
+        {
+            return parent;
+        }
+    }
+
+    return nullptr;
+}
+
+static void DrawStudioEntity(cl_entity_t *entity, float blend)
+{
+    if (!entity->player && entity->curstate.movetype == MOVETYPE_FOLLOW)
+    {
+        cl_entity_t *parent = FindStudioParent(entity);
+        if (!parent)
+        {
+            // i guess
+            return;
+        }
+
+        studioProxyDrawEntity(0, parent, blend);
+    }
+
+    studioProxyDrawEntity(STUDIO_RENDER | STUDIO_EVENTS, entity, blend);
+}
+
 // FIXME: clean up this mess...
 // the idea here is to reduce state changes, basically if we're going to draw
 // a lot of identical sprites, it's not wise to setup, draw, and tear down the
@@ -296,7 +351,7 @@ static const EntityHandlers s_handlers[] =
     // mod_studio
     {
         []() { studioBeginModels(StudioPass::Translucent); },
-        [](cl_entity_t *entity, float blend) { studioProxyDrawEntity(STUDIO_RENDER | STUDIO_EVENTS, entity, blend); },
+        DrawStudioEntity,
         studioEndModels
     }
 };
@@ -379,7 +434,7 @@ void entityDrawSolidEntities()
 
         for (int i = 0; i < studios.count; i++)
         {
-            studioProxyDrawEntity(STUDIO_RENDER | STUDIO_EVENTS, studios.entities[i], 1.0f);
+            DrawStudioEntity(studios.entities[i], 1.0f);
         }
 
         studioEndModels();
@@ -405,6 +460,17 @@ int AddEntity(int type, struct cl_entity_s *entity)
     {
         GL3_ASSERT(false);
         return 1;
+    }
+
+    // keep track of these for aiments
+    if (model->type == mod_studio)
+    {
+        AddToBucket(BucketStudioParents, entity);
+    }
+
+    if (entity->curstate.movetype == MOVETYPE_FOLLOW && entity->curstate.aiment)
+    {
+        AddToBucket(BucketFollowers, entity);
     }
 
     // FIXME: always true? should we already compute renderfx here?
