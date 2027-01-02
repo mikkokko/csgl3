@@ -680,13 +680,31 @@ static void UploadLightstyleGroups()
     g_state.lightstyleTexture = span.texture;
     g_state.lightstyleTexelBase = span.texelOffset;
 
-    float *weights = static_cast<float *>(span.data);
+    const Vector4 defaultWeight{ DEFAULT_LIGHTSTYLE_WEIGHT, 0, 0, 0 };
+
+    uint32_t *multiStyle = g_worldmodel->multiStyleGroups;
+    memset(multiStyle, 0, ((g_worldmodel->lightstyleGroupCount + 31) / 32) * sizeof(uint32_t));
+
+    Vector4 *weights = static_cast<Vector4 *>(span.data);
+
     for (int i = 0; i < g_worldmodel->lightstyleGroupCount; i++)
     {
-        for (byte style : g_worldmodel->lightstyleGroups[i].styles)
+        const LightstyleGroup &group = g_worldmodel->lightstyleGroups[i];
+
+        Vector4 weight{
+            g_lightstyles[group.styles[0]],
+            g_lightstyles[group.styles[1]],
+            g_lightstyles[group.styles[2]],
+            g_lightstyles[group.styles[3]]
+        };
+
+        // FIXME: kind of cringe
+        if (weight != defaultWeight)
         {
-            *weights++ = g_lightstyles[style];
+            multiStyle[i >> 5] |= 1u << (i & 31);
         }
+
+        weights[i] = weight;
     }
 }
 

@@ -205,6 +205,16 @@ inline Vector4 operator-(const Vector4 &a)
     return { -a.x, -a.y, -a.z, -a.w };
 }
 
+inline bool operator==(const Vector4 &a, const Vector4 &b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
+}
+
+inline bool operator!=(const Vector4 &a, const Vector4 &b)
+{
+    return !(a == b);
+}
+
 struct alignas(16) Matrix4
 {
     float m00, m01, m02, m03;

@@ -40,18 +40,23 @@ static void CopyLightmapToAtlas(const gl3_fatsurface_t &surface, int style, Colo
     }
 }
 
-static int FindOrAddGroup(std::vector<LightstyleGroup> &groups, const LightstyleGroup &group)
+static uint16_t FindOrAddGroup(std::vector<LightstyleGroup> &groups, const LightstyleGroup &group)
 {
     for (int i = 0; i < (int)groups.size(); i++)
     {
         if (!memcmp(groups[i].styles, group.styles, sizeof(group.styles)))
         {
-            return i;
+            return static_cast<uint16_t>(i);
         }
     }
 
+    if (groups.size() > UINT16_MAX)
+    {
+        platformError("Too many lightstyle groups");
+    }
+
     groups.push_back(group);
-    return (int)groups.size() - 1;
+    return static_cast<uint16_t>(groups.size() - 1);
 }
 
 static LightstyleGroup CopyLightmapsToAtlas(const gl3_fatsurface_t &surface, Color32 *atlas, int atlasWidth)
@@ -236,7 +241,8 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
         surface.lightmap_y = rect.y;
 
         LightstyleGroup group = CopyLightmapsToAtlas(surface, atlas + rect.y * atlasWidth + rect.x, atlasWidth);
-        surface.style_group = FindOrAddGroup(groups, group);
+        uint16_t groupIndex = FindOrAddGroup(groups, group);
+        model->surfaces[rect.surfaceIndex].style_group = groupIndex;
 
         float lightmap_width = (float)surface.lightmap_width / atlasWidth;
 
@@ -245,7 +251,7 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
             gl3_brushvert_t *vertex = &vertices[surface.firstvert + k];
 
             vertex->position.w = lightmap_width;
-            vertex->lightstyleGroup = (float)surface.style_group;
+            vertex->lightstyleGroup = (float)groupIndex;
 
             vertex->lightmapTexCoord[0] = PACK_U16((float)(vertex->lightmapTexCoord[0] + (surface.lightmap_x * 16) + 8) / (atlasWidth * 16));
             vertex->lightmapTexCoord[1] = PACK_U16((float)(vertex->lightmapTexCoord[1] + (surface.lightmap_y * 16) + 8) / (atlasHeight * 16));
@@ -255,6 +261,8 @@ GLuint lightmapCreateAtlas(gl3_worldmodel_t *model, gl3_brushvert_t *vertices)
     model->lightstyleGroupCount = (int)groups.size();
     model->lightstyleGroups = memoryLevelAlloc<LightstyleGroup>(model->lightstyleGroupCount);
     memcpy(model->lightstyleGroups, groups.data(), groups.size() * sizeof(LightstyleGroup));
+
+    model->multiStyleGroups = memoryLevelAlloc<uint32_t>((model->lightstyleGroupCount + 31) / 32);
 
     return CreateLightmapTexture(atlas, atlasWidth, atlasHeight);
 }

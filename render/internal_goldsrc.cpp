@@ -212,7 +212,7 @@ static void LoadFaces(const goldsrc::model_t &engineModel, gl3_worldmodel_t &mod
         const goldsrc::msurface_t *source = GetSurface(&engineModel, i);
         gl3_surface_t *dest = &model.surfaces[i];
 
-        dest->flags = source->flags;
+        dest->flags = static_cast<uint16_t>(source->flags);
 
         int texture_index = LookupTextureIndex(engineModel, source->texinfo->texture);
         dest->texture = (texture_index == -1) ? nullptr : &model.textures[texture_index];
@@ -722,7 +722,7 @@ void internalSurfaceDecals(gl3_worldmodel_t *model, int surfaceIndex)
             vertices[i].lightmapTexCoord[0] = PACK_U16((float)(vertices[i].lightmapTexCoord[0] + (fatsurface->lightmap_x * 16) + 8) / (model->lightmap_width * 16));
             vertices[i].lightmapTexCoord[1] = PACK_U16((float)(vertices[i].lightmapTexCoord[1] + (fatsurface->lightmap_y * 16) + 8) / (model->lightmap_height * 16));
 
-            vertices[i].lightstyleGroup = (float)fatsurface->style_group;
+            vertices[i].lightstyleGroup = (float)model->surfaces[surfaceIndex].style_group;
         }
 
         if (vertexCount != 0)

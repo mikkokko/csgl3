@@ -30,6 +30,7 @@ struct BrushTextureConstants
 
 static constexpr const char *s_shaderDefines[] = {
     "ALPHA_TEST",
+    "MULTI_STYLE",
     "HAS_DLIGHTS",
     "DETAIL"
 };
@@ -42,6 +43,7 @@ static constexpr const char *s_shaderDefinesUnlit[] = {
 struct BrushShaderOptions
 {
     unsigned alphaTest;
+    unsigned multiStyle;
     unsigned hasDlights;
     unsigned detail;
 };
@@ -71,6 +73,7 @@ static BufferSpanT<uint16_t> s_indexSpan;
 // this is so dumb
 static bool s_hasWaterSurfaces = false;
 static bool s_hasSkySurfaces = false;
+static bool s_multiStyle = false;
 
 void brushInit()
 {
@@ -194,12 +197,24 @@ static gl3_texture_t *TextureAnimation(cl_entity_t *entity, gl3_texture_t *textu
     return texture;
 }
 
+static bool NeedsMultiStyle(const gl3_surface_t *surface)
+{
+    int i = surface->style_group;
+    return ((g_worldmodel->multiStyleGroups[i >> 5] & (1u << (i & 31))) != 0);
+}
+
 static void AddSurface_NoDecals(gl3_surface_t *surface)
 {
     gl3_texture_t *texture = surface->texture;
     if (texture)
     {
         texture->drawsurfaces[texture->numdrawsurfaces++] = surface;
+
+        // FIXME: not optimal
+        if (!s_multiStyle && !(texture->surfflags & (SURF_SKY | SURF_WATER)))
+        {
+            s_multiStyle = NeedsMultiStyle(surface);
+        }
     }
 }
 
@@ -457,13 +472,22 @@ static void DrawAllSurfaces(cl_entity_t *entity, bool lightmapped, bool alphaTes
 {
     ShaderHandle shader;
 
+    bool multiStyle = s_multiStyle;
+    s_multiStyle = false;
+
     if (lightmapped)
     {
         BrushShaderOptions options{};
         options.alphaTest = alphaTest;
+        options.multiStyle = multiStyle;
         options.hasDlights = (g_state.dlightCount > 0);
         options.detail = detailIsActive();
         shader = shaderSelect(s_shader, options);
+
+        if (multiStyle)
+        {
+            commandBindTexture(T_VERTEX, GL_TEXTURE_BUFFER, g_state.lightstyleTexture);
+        }
     }
     else
     {
@@ -653,7 +677,6 @@ void brushDrawSolids(
 {
     // lightmap only used for solid brush entities
     commandBindTexture(T_LIGHTMAP, GL_TEXTURE_2D, g_worldmodel->lightmap_texture);
-    commandBindTexture(T_VERTEX, GL_TEXTURE_BUFFER, g_state.lightstyleTexture);
 
     MapIndexBuffer(g_worldmodel->max_index_count + MaxDecalIndices);
 

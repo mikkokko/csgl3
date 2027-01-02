@@ -80,7 +80,8 @@ struct gl3_leaf_t
 
 struct gl3_surface_t
 {
-    int flags;
+    uint16_t flags;
+    uint16_t style_group;
     gl3_texture_t *texture;
 
     int firstvert;
@@ -106,7 +107,6 @@ struct gl3_fatsurface_t
     int lightmap_height;
     Color24 *lightmap_data;
     int style_count;
-    int style_group;
 
     // ugh... added for decals
     int lightmap_x, lightmap_y;
@@ -148,6 +148,7 @@ struct gl3_worldmodel_t
 
     int lightstyleGroupCount;
     LightstyleGroup *lightstyleGroups;
+    uint32_t *multiStyleGroups;
 
     GLuint vertex_buffer;
 

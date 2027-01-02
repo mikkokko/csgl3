@@ -6,6 +6,9 @@
 // already defined, will cause a warning if the definition doesn't match
 #define MAX_LIGHTSTYLES 64
 
+// weight for style "m"
+#define DEFAULT_LIGHTSTYLE_WEIGHT (12.0 * 22.0 / 256.0)
+
 // there's probably an engine constant for this...
 #define STUDIO_MAX_ELIGHTS 3
 
